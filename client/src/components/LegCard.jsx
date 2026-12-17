@@ -1,16 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, RefreshCw, X } from 'lucide-react';
 
-function getConfidenceStyle(confidence) {
-  if (confidence >= 78) {
-    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400';
-  }
-  if (confidence >= 62) {
-    return 'border-amber-500/30 bg-amber-500/10 text-amber-400';
-  }
-  return 'border-rose-500/30 bg-rose-500/10 text-rose-400';
-}
-
 const PILLAR_ITEMS = [
   { key: 'xgForm', label: 'xG & Form' },
   { key: 'squadInjury', label: 'Skuad / Cedera' },
@@ -19,7 +9,7 @@ const PILLAR_ITEMS = [
   { key: 'valueOdds', label: 'Value Odds' },
 ];
 
-export default function LegCard({ leg, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
+export default function LegCard({ leg, index, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
   const [expanded, setExpanded] = useState(false);
   const [isSwapping, setIsSwapping] = useState(false);
 
@@ -27,6 +17,7 @@ export default function LegCard({ leg, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
     leg.oddsInput !== undefined ? leg.oddsInput : Number(leg.odds).toFixed(2);
   const numericOdds = Number.parseFloat(displayOdds);
   const isOddsInvalid = !Number.isFinite(numericOdds) || numericOdds < 1.01;
+  const isHighConfidence = (leg.confidence || 0) >= 75;
 
   const handleSwapClick = () => {
     setIsSwapping(true);
@@ -35,75 +26,90 @@ export default function LegCard({ leg, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
   };
 
   return (
-    <article className="rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-3.5 transition hover:border-zinc-700/80">
-      {/* Baris Meta: Liga, Kickoff WIB, Aksi Swap & Hapus */}
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
-          <span className="truncate font-medium text-zinc-400">
+    <article className="rounded-xl border border-white/[0.08] bg-[#181C19] p-3.5 transition hover:border-white/20">
+      {/* Header Kecil: Index + Liga + Kickoff WIB + Confidence & Actions */}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="font-mono text-[10px] font-bold tabular-nums text-zinc-500">
+            #{String(index + 1).padStart(2, '0')}
+          </span>
+          <span className="truncate font-display text-xs font-extrabold uppercase tracking-wider text-zinc-300">
             {leg.league}
           </span>
-          <span className="text-zinc-700">•</span>
-          <span className="shrink-0 font-mono tabular-nums text-zinc-500">
+          <span className="text-zinc-600">•</span>
+          <span className="shrink-0 font-mono text-[10px] font-medium tabular-nums text-zinc-400">
             {leg.kickoffWib}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <span
+            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+              isHighConfidence
+                ? 'bg-[#D4FF00]/15 text-[#D4FF00]'
+                : 'bg-[#FF5A1F]/15 text-[#FF5A1F]'
+            }`}
+            title="AI Confidence Score"
+          >
+            {leg.confidence}%
+          </span>
+
           <button
             type="button"
             onClick={handleSwapClick}
             title="Swap / Reroll dengan leg cadangan"
             aria-label={`Ganti leg ${leg.match}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-zinc-400 transition hover:border-zinc-800 hover:bg-zinc-900 hover:text-zinc-100"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#D4FF00]/60 hover:text-[#D4FF00]"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 transition-transform duration-300 ${
-                isSwapping ? 'rotate-180 text-emerald-400' : ''
+              className={`h-3 w-3 transition-transform duration-300 ${
+                isSwapping ? 'rotate-180 text-[#D4FF00]' : ''
               }`}
             />
           </button>
+
           <button
             type="button"
             onClick={() => onRemoveLeg(leg.id)}
             title="Hapus leg dari slip"
             aria-label={`Hapus leg ${leg.match}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-zinc-500 transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#FF5A1F]/60 hover:bg-[#FF5A1F]/15 hover:text-[#FF5A1F]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3 w-3" />
           </button>
         </div>
       </div>
 
+      {/* Thin Confidence Progress Bar (#D4FF00 >= 75%, #FF5A1F < 75%) */}
+      <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-[#0A0C0B]">
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${
+            isHighConfidence ? 'bg-[#D4FF00]' : 'bg-[#FF5A1F]'
+          }`}
+          style={{ width: `${Math.min(100, Math.max(8, leg.confidence || 0))}%` }}
+        />
+      </div>
+
       {/* Nama Pertandingan */}
-      <h3 className="text-[13px] font-semibold leading-snug text-zinc-100">
+      <h3 className="text-sm font-bold leading-snug text-white">
         {leg.match}
       </h3>
 
-      {/* Pilihan Market + Confidence Score + Input Edit Odds Manual */}
+      {/* Pilihan Market + Kotak Input Edit Odds Manual */}
       <div className="mt-2.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="truncate rounded-md border border-zinc-800 bg-[#121215] px-2 py-1 text-xs font-medium text-zinc-200">
-            {leg.selection}
-          </span>
-          <span
-            className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${getConfidenceStyle(
-              leg.confidence
-            )}`}
-            title="AI Confidence Score"
-          >
-            {leg.confidence}%
-          </span>
-        </div>
+        <span className="inline-flex min-w-0 items-center truncate rounded-lg border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-1 text-xs font-semibold text-[#D4FF00]">
+          {leg.selection}
+        </span>
 
         <label
-          className={`flex shrink-0 items-center gap-1 rounded-lg border bg-[#121215] px-2 py-1 transition ${
+          className={`flex shrink-0 items-center gap-1 rounded-lg border bg-[#0A0C0B] px-2.5 py-1 transition ${
             isOddsInvalid
-              ? 'border-rose-500/60 focus-within:border-rose-400'
-              : 'border-zinc-800 focus-within:border-zinc-500'
+              ? 'border-[#FF5A1F] focus-within:border-[#FF5A1F]'
+              : 'border-white/15 focus-within:border-[#D4FF00]'
           }`}
           title="Edit odds manual"
         >
-          <span className="font-mono text-[11px] text-zinc-500">@</span>
+          <span className="font-mono text-[10px] font-bold text-zinc-500">@</span>
           <input
             type="number"
             step="0.01"
@@ -112,35 +118,35 @@ export default function LegCard({ leg, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
             onChange={(e) => onUpdateOdds(leg.id, e.target.value, false)}
             onBlur={(e) => onUpdateOdds(leg.id, e.target.value, true)}
             aria-label={`Edit odds untuk ${leg.match}`}
-            className="w-14 bg-transparent text-right font-mono text-xs font-semibold tabular-nums text-zinc-100 outline-none"
+            className="w-14 bg-transparent text-right font-mono text-xs font-bold tabular-nums text-white outline-none"
           />
         </label>
       </div>
 
-      {/* Accordion: Lihat Analisis 5 Pilar */}
-      <div className="mt-2.5 border-t border-zinc-800/70 pt-2">
+      {/* Accordion: Bedah Analisis 5 Pilar */}
+      <div className="mt-3 border-t border-white/[0.08] pt-2">
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="flex w-full items-center justify-between text-[11px] font-medium text-zinc-400 transition hover:text-zinc-200"
+          className="flex w-full items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 transition hover:text-[#D4FF00]"
         >
-          <span>Lihat Analisis 5 Pilar</span>
+          <span>Bedah Analisis 5 Pilar</span>
           <ChevronDown
             className={`h-3.5 w-3.5 transition-transform duration-200 ${
-              expanded ? 'rotate-180 text-zinc-200' : ''
+              expanded ? 'rotate-180 text-[#D4FF00]' : ''
             }`}
           />
         </button>
 
         {expanded && leg.analysis && (
-          <div className="mt-2.5 space-y-2 rounded-lg border border-zinc-800/70 bg-[#121215] p-2.5">
+          <div className="mt-2.5 space-y-2 rounded-xl border border-white/[0.08] bg-[#131614] p-2.5">
             {PILLAR_ITEMS.map((item) => (
               <div key={item.key} className="text-[11px] leading-relaxed">
-                <span className="font-semibold text-zinc-300">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
                   {item.label}:{' '}
                 </span>
-                <span className="text-zinc-400">
+                <span className="text-zinc-300">
                   {leg.analysis[item.key] || '-'}
                 </span>
               </div>

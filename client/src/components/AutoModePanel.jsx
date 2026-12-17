@@ -1,30 +1,40 @@
-import { Calendar, Check, Clock, Layers, Loader2, Shield, Sparkles, TrendingUp, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  Check,
+  Clock,
+  Layers,
+  Loader2,
+  Shield,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
 import { LEAGUES, MARKET_OPTIONS, RISK_PROFILES } from '../data/mockData';
 
-const PROFILE_ICONS = {
-  safe: Shield,
-  balanced: TrendingUp,
-  longshot: Zap,
-};
-
-const PROFILE_ACCENT_STYLES = {
+const PROFILE_META = {
   safe: {
-    activeCard: 'border-emerald-500/60 bg-emerald-500/10',
-    badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    icon: 'text-emerald-400',
-    dot: 'bg-emerald-400',
+    num: '01',
+    icon: Shield,
+    activeCard: 'border-[#D4FF00] bg-[#D4FF00]/[0.08]',
+    numClass: 'text-[#D4FF00]',
+    badge: 'border-[#D4FF00]/50 bg-[#D4FF00] text-[#0A0C0B]',
+    bar: 'bg-[#D4FF00]',
   },
   balanced: {
-    activeCard: 'border-amber-500/60 bg-amber-500/10',
-    badge: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-    icon: 'text-amber-400',
-    dot: 'bg-amber-400',
+    num: '02',
+    icon: TrendingUp,
+    activeCard: 'border-amber-300/80 bg-amber-300/[0.08]',
+    numClass: 'text-amber-300',
+    badge: 'border-amber-300/60 bg-amber-300 text-[#0A0C0B]',
+    bar: 'bg-amber-300',
   },
   longshot: {
-    activeCard: 'border-rose-500/60 bg-rose-500/10',
-    badge: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
-    icon: 'text-rose-400',
-    dot: 'bg-rose-400',
+    num: '03',
+    icon: Zap,
+    activeCard: 'border-[#FF5A1F] bg-[#FF5A1F]/[0.10]',
+    numClass: 'text-[#FF5A1F]',
+    badge: 'border-[#FF5A1F]/60 bg-[#FF5A1F] text-white',
+    bar: 'bg-[#FF5A1F]',
   },
 };
 
@@ -100,10 +110,7 @@ export default function AutoModePanel({
     }
 
     const exists = selectedLeagues.includes(leagueId);
-    if (exists && selectedLeagues.length === 1) {
-      // Pertahankan minimal 1 liga tetap aktif di mode Mix
-      return;
-    }
+    if (exists && selectedLeagues.length === 1) return;
     const next = exists
       ? selectedLeagues.filter((id) => id !== leagueId)
       : [...selectedLeagues, leagueId];
@@ -129,31 +136,31 @@ export default function AutoModePanel({
   const legNumbers = [3, 4, 5, 6, 7, 8, 9, 10];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 1. Tanggal Pertandingan (WIB) */}
-      <section className="rounded-xl border border-zinc-800/80 bg-[#121215] p-4 sm:p-5">
+      <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-zinc-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
-              Tanggal Pertandingan
+            <Calendar className="h-4 w-4 text-[#D4FF00]" />
+            <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
+              Jadwal Pertandingan
             </h2>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-            <Clock className="h-3 w-3 text-emerald-400" />
-            Zona Waktu WIB (UTC+7)
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#181C19] px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+            <Clock className="h-3 w-3 text-[#D4FF00]" />
+            WIB (UTC+7)
           </span>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
+          <div className="flex-1">
             <input
               type="date"
               value={matchDate}
               onChange={(e) =>
                 onChangeConfig({ ...config, matchDate: e.target.value })
               }
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm tabular-nums text-zinc-100 outline-none transition focus:border-zinc-600"
+              className="w-full rounded-xl border border-white/[0.08] bg-[#181C19] px-3.5 py-2.5 font-mono text-sm font-semibold tabular-nums text-white outline-none transition focus:border-[#D4FF00]"
               aria-label="Pilih tanggal pertandingan"
             />
           </div>
@@ -172,10 +179,10 @@ export default function AutoModePanel({
                   onClick={() =>
                     onChangeConfig({ ...config, matchDate: preset.value })
                   }
-                  className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition ${
+                  className={`rounded-full border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
                     active
-                      ? 'border-zinc-300/30 bg-zinc-800 text-zinc-100'
-                      : 'border-zinc-800/90 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      ? 'border-[#D4FF00] bg-[#D4FF00]/10 text-[#D4FF00]'
+                      : 'border-white/[0.08] bg-[#181C19] text-zinc-400 hover:border-white/20 hover:text-white'
                   }`}
                 >
                   {preset.label}
@@ -186,18 +193,18 @@ export default function AutoModePanel({
         </div>
       </section>
 
-      {/* 2. Pilihan Liga (Single Liga vs Mix Liga) */}
-      <section className="rounded-xl border border-zinc-800/80 bg-[#121215] p-4 sm:p-5">
+      {/* 2. Pilihan Liga (SINGLE LIGA vs MIX LIGA) */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">
-              Cakupan Liga
+            <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
+              Kompetisi & Liga
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              <span className="font-mono tabular-nums text-zinc-300">
+            <p className="mt-0.5 text-xs text-zinc-400">
+              <span className="font-mono font-semibold tabular-nums text-[#D4FF00]">
                 {availableMatchesCount}
               </span>{' '}
-              laga terindeks sesuai filter liga saat ini.
+              pertandingan aktif tersedia sesuai filter.
             </p>
           </div>
 
@@ -206,15 +213,15 @@ export default function AutoModePanel({
               <button
                 type="button"
                 onClick={handleSelectAllLeagues}
-                className="rounded-md px-2 py-1 text-[11px] font-medium text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+                className="rounded-full border border-white/10 bg-[#181C19] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300 transition hover:border-[#D4FF00]/50 hover:text-[#D4FF00]"
               >
-                Pilih Semua
+                All 6
               </button>
             )}
-            <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <div className="inline-flex rounded-full border border-white/10 bg-[#0A0C0B] p-1">
               {[
-                { id: 'single', label: 'Single Liga' },
-                { id: 'mix', label: 'Mix Liga' },
+                { id: 'single', label: 'SINGLE LIGA' },
+                { id: 'mix', label: 'MIX LIGA' },
               ].map((item) => {
                 const active = leagueMode === item.id;
                 return (
@@ -222,10 +229,10 @@ export default function AutoModePanel({
                     key={item.id}
                     type="button"
                     onClick={() => handleLeagueModeChange(item.id)}
-                    className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                    className={`rounded-full px-3 py-1 font-display text-xs font-extrabold uppercase tracking-wider transition ${
                       active
-                        ? 'bg-zinc-100 text-zinc-950'
-                        : 'text-zinc-400 hover:text-zinc-200'
+                        ? 'bg-[#D4FF00] text-[#0A0C0B]'
+                        : 'text-zinc-400 hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -244,23 +251,29 @@ export default function AutoModePanel({
                 key={league.id}
                 type="button"
                 onClick={() => handleToggleLeague(league.id)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
                   isSelected
-                    ? 'border-zinc-300/35 bg-zinc-800 text-zinc-100'
-                    : 'border-zinc-800/90 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                    ? 'border-[#D4FF00] bg-[#D4FF00]/10 text-[#D4FF00]'
+                    : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/20 hover:text-white'
                 }`}
               >
                 <span
-                  className={`flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
+                  className={`flex h-4 w-4 items-center justify-center rounded-full border ${
                     isSelected
-                      ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-400'
-                      : 'border-zinc-700 bg-zinc-900 text-transparent'
+                      ? 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
+                      : 'border-white/20 bg-[#0A0C0B] text-transparent'
                   }`}
                 >
-                  <Check className="h-2.5 w-2.5" />
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
                 </span>
-                <span>{league.name}</span>
-                <span className="font-mono text-[10px] text-zinc-500">
+                <span className="font-display text-sm font-bold uppercase tracking-wide">
+                  {league.name}
+                </span>
+                <span
+                  className={`font-mono text-[10px] ${
+                    isSelected ? 'text-[#D4FF00]/80' : 'text-zinc-500'
+                  }`}
+                >
                   {league.code}
                 </span>
               </button>
@@ -269,20 +282,22 @@ export default function AutoModePanel({
         </div>
       </section>
 
-      {/* 3. Selector Profil Risiko */}
-      <section className="rounded-xl border border-zinc-800/80 bg-[#121215] p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-zinc-100">Profil Risiko</h2>
-          <span className="text-[11px] text-zinc-500">
-            Menentukan target perkalian & toleransi varians
+      {/* 3. Kartu Profil Risiko (Athletic Stat Card 01 / 02 / 03) */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
+            Profil Risiko & Target Odds
+          </h2>
+          <span className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+            PILIH STRATEGI TIKET
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {RISK_PROFILES.map((profile) => {
             const active = riskProfile === profile.id;
-            const styles = PROFILE_ACCENT_STYLES[profile.id];
-            const Icon = PROFILE_ICONS[profile.id];
+            const meta = PROFILE_META[profile.id];
+            const Icon = meta.icon;
 
             return (
               <button
@@ -291,56 +306,74 @@ export default function AutoModePanel({
                 onClick={() =>
                   onChangeConfig({ ...config, riskProfile: profile.id })
                 }
-                className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border p-3.5 text-left transition ${
                   active
-                    ? styles.activeCard
-                    : 'border-zinc-800/80 bg-zinc-950/60 hover:border-zinc-700 hover:bg-zinc-900/60'
+                    ? meta.activeCard
+                    : 'border-white/[0.08] bg-[#181C19] hover:border-white/20'
                 }`}
               >
-                <div className="mb-2 flex w-full items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Icon
-                      className={`h-4 w-4 ${
-                        active ? styles.icon : 'text-zinc-500 group-hover:text-zinc-300'
+                <div>
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-mono text-xs font-bold ${
+                          active ? meta.numClass : 'text-zinc-500'
+                        }`}
+                      >
+                        {meta.num}
+                      </span>
+                      <Icon
+                        className={`h-3.5 w-3.5 ${
+                          active ? meta.numClass : 'text-zinc-400'
+                        }`}
+                      />
+                    </div>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                        active
+                          ? meta.badge
+                          : 'border-white/10 bg-[#0A0C0B] text-zinc-300'
                       }`}
-                    />
-                    <span className="text-xs font-semibold text-zinc-100">
-                      {profile.label}
+                    >
+                      {profile.rangeLabel}
                     </span>
                   </div>
-                  <span
-                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                      active
-                        ? styles.badge
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'
-                    }`}
-                  >
-                    {profile.rangeLabel}
-                  </span>
+
+                  <div className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
+                    {meta.num} {profile.label}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    {profile.description}
+                  </p>
                 </div>
-                <p className="text-[11px] leading-relaxed text-zinc-400">
-                  {profile.description}
-                </p>
+
+                <div className="mt-3 h-0.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      active ? `w-full ${meta.bar}` : 'w-0'
+                    }`}
+                  />
+                </div>
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* 4. Jumlah Leg & Filter Market Favorit */}
-      <section className="rounded-xl border border-zinc-800/80 bg-[#121215] p-4 sm:p-5">
+      {/* 4. Jumlah Leg (3-10) & Filter Market */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          {/* Jumlah Leg Slider */}
+          {/* Slider Jumlah Leg */}
           <div>
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-zinc-400" />
-                <h2 className="text-sm font-semibold text-zinc-100">
+                <Layers className="h-4 w-4 text-[#D4FF00]" />
+                <h2 className="font-display text-base font-extrabold uppercase tracking-tight text-white">
                   Jumlah Leg
                 </h2>
               </div>
-              <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-emerald-400">
-                {legCount} Leg
+              <span className="rounded-full border border-[#D4FF00]/40 bg-[#D4FF00]/10 px-3 py-0.5 font-mono text-xs font-bold tabular-nums text-[#D4FF00]">
+                {String(legCount).padStart(2, '0')} LEG
               </span>
             </div>
 
@@ -353,11 +386,11 @@ export default function AutoModePanel({
               onChange={(e) =>
                 onChangeConfig({ ...config, legCount: Number(e.target.value) })
               }
-              className="mb-3 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-zinc-800 accent-emerald-500"
+              className="mb-3 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[#0A0C0B] accent-[#D4FF00]"
               aria-label="Slider jumlah leg"
             />
 
-            <div className="grid grid-cols-8 gap-1">
+            <div className="grid grid-cols-8 gap-1.5">
               {legNumbers.map((num) => {
                 const active = legCount === num;
                 return (
@@ -365,10 +398,10 @@ export default function AutoModePanel({
                     key={num}
                     type="button"
                     onClick={() => onChangeConfig({ ...config, legCount: num })}
-                    className={`rounded-md border py-1 font-mono text-xs tabular-nums transition ${
+                    className={`rounded-lg border py-1.5 font-mono text-xs font-bold tabular-nums transition ${
                       active
-                        ? 'border-emerald-500/50 bg-emerald-500/15 font-semibold text-emerald-300'
-                        : 'border-zinc-800/80 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        ? 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
+                        : 'border-white/[0.08] bg-[#181C19] text-zinc-400 hover:border-white/20 hover:text-white'
                     }`}
                   >
                     {num}
@@ -378,20 +411,20 @@ export default function AutoModePanel({
             </div>
           </div>
 
-          {/* Filter Market Favorit */}
+          {/* Filter Market */}
           <div>
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-zinc-100">
-                Filter Market Favorit
+              <h2 className="font-display text-base font-extrabold uppercase tracking-tight text-white">
+                Filter Market
               </h2>
               <button
                 type="button"
                 onClick={() =>
                   onChangeConfig({ ...config, preferredMarkets: [] })
                 }
-                className="text-[11px] font-medium text-zinc-500 transition hover:text-zinc-300"
+                className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 transition hover:text-[#D4FF00]"
               >
-                {preferredMarkets.length === 0 ? 'Semua Aktif' : 'Reset ke Semua'}
+                {preferredMarkets.length === 0 ? 'ALL ACTIVE' : 'RESET FILTER'}
               </button>
             </div>
 
@@ -403,10 +436,10 @@ export default function AutoModePanel({
                     key={market}
                     type="button"
                     onClick={() => handleToggleMarket(market)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? 'border-zinc-300/35 bg-zinc-800 text-zinc-100'
-                        : 'border-zinc-800/90 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        ? 'border-[#D4FF00] bg-[#D4FF00]/10 text-[#D4FF00]'
+                        : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/20 hover:text-white'
                     }`}
                   >
                     {market}
@@ -415,42 +448,34 @@ export default function AutoModePanel({
               })}
             </div>
 
-            <p className="mt-2.5 text-[11px] text-zinc-500">
+            <p className="mt-2.5 text-[11px] text-zinc-400">
               {preferredMarkets.length === 0
-                ? 'Semua tipe market diizinkan untuk memaksimalkan Expected Value.'
-                : `Memprioritaskan ${preferredMarkets.join(', ')} saat menyusun tiket.`}
+                ? 'Seluruh market diaktifkan untuk mencari +EV optimal.'
+                : `Prioritas market: ${preferredMarkets.join(' • ')}`}
             </p>
           </div>
         </div>
       </section>
 
-      {/* 5. CTA Generate Tiket AI */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-zinc-500">
-          Model akan menyusun{' '}
-          <span className="font-mono tabular-nums text-zinc-300">{legCount} leg</span>{' '}
-          terbaik berdasarkan xG, kondisi skuad, dan margin odds.
-        </p>
+      {/* 5. CTA Full-Width Pill Volt Acid Lime */}
+      <button
+        type="button"
+        onClick={onGenerate}
+        disabled={isGenerating}
+        className="group flex w-full items-center justify-between rounded-full bg-[#D4FF00] py-2.5 pl-6 pr-2.5 text-[#0A0C0B] transition hover:bg-[#e1ff4d] active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-75"
+      >
+        <span className="font-display text-lg font-black uppercase tracking-wide sm:text-xl">
+          {isGenerating ? 'ANALYZING FIXTURES & ODDS...' : 'GENERATE AI PARLAY'}
+        </span>
 
-        <button
-          type="button"
-          onClick={onGenerate}
-          disabled={isGenerating}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 px-5 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
-        >
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0A0C0B] text-[#D4FF00] transition-transform group-hover:translate-x-0.5">
           {isGenerating ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Menganalisis Laga & Odds...</span>
-            </>
+            <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <>
-              <Sparkles className="h-4 w-4" />
-              <span>Generate Tiket AI</span>
-            </>
+            <ArrowRight className="h-4 w-4 stroke-[2.5]" />
           )}
-        </button>
-      </div>
+        </span>
+      </button>
     </div>
   );
 }

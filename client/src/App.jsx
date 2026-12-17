@@ -1,5 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { ArrowDown, CheckCircle2, SlidersHorizontal, UploadCloud } from 'lucide-react';
+import {
+  ArrowDown,
+  CheckCircle2,
+  SlidersHorizontal,
+  UploadCloud,
+} from 'lucide-react';
 import Header from './components/Header';
 import AutoModePanel from './components/AutoModePanel';
 import ManualModePanel from './components/ManualModePanel';
@@ -8,6 +13,7 @@ import {
   buildParlayFromManualRows,
   findSwapReplacementLeg,
   generateAutoParlayTicket,
+  LEAGUES,
   MATCH_POOL,
   RISK_PROFILES,
 } from './data/mockData';
@@ -166,7 +172,7 @@ export default function App() {
 
   const handleResetSlip = () => {
     setSlipLegs([]);
-    showToast('Bet Slip direset');
+    showToast('Bet Slip direset — siap susun tiket baru');
   };
 
   const handleCopySummary = async () => {
@@ -181,7 +187,7 @@ export default function App() {
     const payout = stake * totalOdds;
 
     const lines = [
-      `AI PARLAY BUILDER • ${profileObj.label.toUpperCase()} (${slipLegs.length} LEG)`,
+      `PARLAYX • ${profileObj.label.toUpperCase()} (${slipLegs.length} LEG)`,
       `Tanggal: ${autoConfig.matchDate} (WIB)`,
       '----------------------------------------',
       ...slipLegs.map(
@@ -221,113 +227,147 @@ export default function App() {
       : 0;
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-zinc-100">
-      <Header
-        totalPoolCount={MATCH_POOL.length}
-        activeLegsCount={slipLegs.length}
-        onResetAll={handleResetSlip}
+    <div className="relative min-h-screen overflow-x-clip bg-[#0A0C0B] text-white">
+      {/* Ambient Radial Glow #1: Sudut Kiri Atas */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-44 -top-44 z-0 h-[520px] w-[520px] rounded-full blur-[140px]"
+        style={{ background: 'rgba(212, 255, 0, 0.08)' }}
       />
 
-      <main className="mx-auto max-w-[1440px] px-4 pb-24 pt-6 sm:px-6 lg:pb-10">
-        {/* Split View: ~65% Kolom Kiri / ~35% Kolom Kanan */}
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)]">
-          {/* KOLOM KIRI: Workspace Input & Kontrol */}
-          <div className="min-w-0 space-y-5">
-            {/* Tab Switcher */}
-            <div className="flex flex-col gap-3 rounded-xl border border-zinc-800/80 bg-[#121215] p-2 sm:flex-row sm:items-center sm:justify-between">
-              <div
-                role="tablist"
-                aria-label="Mode Penyusunan Parlay"
-                className="grid grid-cols-2 gap-1.5 sm:inline-flex"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'auto'}
-                  onClick={() => setActiveTab('auto')}
-                  className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-                    activeTab === 'auto'
-                      ? 'bg-zinc-100 text-zinc-950'
-                      : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                  <span>Mode Auto</span>
-                </button>
+      {/* Ambient Radial Glow #2: Belakang Area Bet Slip */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -right-32 top-36 z-0 h-[500px] w-[500px] rounded-full blur-[150px]"
+        style={{ background: 'rgba(212, 255, 0, 0.08)' }}
+      />
 
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'manual'}
-                  onClick={() => setActiveTab('manual')}
-                  className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition sm:text-sm ${
-                    activeTab === 'manual'
-                      ? 'bg-zinc-100 text-zinc-950'
-                      : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
-                  }`}
-                >
-                  <UploadCloud className="h-4 w-4" />
-                  <span>Mode Manual</span>
-                </button>
+      <div className="relative z-10">
+        <Header
+          selectedLeaguesCount={autoConfig.selectedLeagues.length}
+          totalLeaguesCount={LEAGUES.length}
+          totalPoolCount={MATCH_POOL.length}
+          activeLegsCount={slipLegs.length}
+          onResetNewTicket={handleResetSlip}
+        />
+
+        <main className="mx-auto max-w-[1440px] px-4 pb-24 pt-6 sm:px-6 lg:pb-12">
+          {/* Split View: Kiri ~65%, Kanan ~35% Sticky */}
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)]">
+            {/* KOLOM KIRI: Workspace Input (02 — MATCH CONFIGURATOR) */}
+            <div className="min-w-0 space-y-4">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#D4FF00]">
+                  02 — MATCH CONFIGURATOR
+                </span>
+                <span className="h-px flex-1 bg-white/10" />
               </div>
 
-              <p className="px-2 text-[11px] text-zinc-500">
-                {activeTab === 'auto'
-                  ? 'Generate otomatis berdasarkan tanggal, liga & profil risiko'
-                  : 'Input daftar laga manual & ekstrak screenshot odds (Ctrl+V)'}
-              </p>
+              {/* Pill Tab Switcher Modern */}
+              <div className="rounded-full border border-white/10 bg-[#131614] p-1.5">
+                <div
+                  role="tablist"
+                  aria-label="Mode Penyusunan Parlay"
+                  className="grid grid-cols-2 gap-1.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'auto'}
+                    onClick={() => setActiveTab('auto')}
+                    className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
+                      activeTab === 'auto'
+                        ? 'bg-[#D4FF00] text-[#0A0C0B]'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      Mode Auto{' '}
+                      <span className="hidden sm:inline">(Tanggal & Liga)</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'manual'}
+                    onClick={() => setActiveTab('manual')}
+                    className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
+                      activeTab === 'manual'
+                        ? 'bg-[#D4FF00] text-[#0A0C0B]'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      Mode Manual{' '}
+                      <span className="hidden sm:inline">
+                        (Input & Screenshot Odds)
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Workspace Tab Panel */}
+              {activeTab === 'auto' ? (
+                <AutoModePanel
+                  config={autoConfig}
+                  onChangeConfig={setAutoConfig}
+                  onGenerate={handleGenerateAuto}
+                  isGenerating={isGeneratingAuto}
+                  availableMatchesCount={availableMatchesCount}
+                />
+              ) : (
+                <ManualModePanel
+                  isActive={activeTab === 'manual'}
+                  onBuildParlay={handleBuildManualParlay}
+                  isBuildingParlay={isBuildingManual}
+                />
+              )}
             </div>
 
-            {/* Active Workspace Tab Panel */}
-            {activeTab === 'auto' ? (
-              <AutoModePanel
-                config={autoConfig}
-                onChangeConfig={setAutoConfig}
-                onGenerate={handleGenerateAuto}
-                isGenerating={isGeneratingAuto}
-                availableMatchesCount={availableMatchesCount}
+            {/* KOLOM KANAN: Sticky Interactive Bet Slip (03 — LIVE BET SLIP) */}
+            <div className="min-w-0 space-y-4">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#D4FF00]">
+                  03 — LIVE BET SLIP
+                </span>
+                <span className="h-px flex-1 bg-white/10" />
+              </div>
+
+              <BetSlip
+                legs={slipLegs}
+                riskProfile={slipRiskProfile}
+                stake={stake}
+                onChangeStake={setStake}
+                onUpdateLegOdds={handleUpdateLegOdds}
+                onSwapLeg={handleSwapLeg}
+                onRemoveLeg={handleRemoveLeg}
+                onCopySummary={handleCopySummary}
+                onResetSlip={handleResetSlip}
+                onQuickGenerate={handleGenerateAuto}
+                isLoading={isGeneratingAuto || isBuildingManual}
               />
-            ) : (
-              <ManualModePanel
-                isActive={activeTab === 'manual'}
-                onBuildParlay={handleBuildManualParlay}
-                isBuildingParlay={isBuildingManual}
-              />
-            )}
+            </div>
           </div>
+        </main>
+      </div>
 
-          {/* KOLOM KANAN: Sticky Interactive Bet Slip */}
-          <BetSlip
-            legs={slipLegs}
-            riskProfile={slipRiskProfile}
-            stake={stake}
-            onChangeStake={setStake}
-            onUpdateLegOdds={handleUpdateLegOdds}
-            onSwapLeg={handleSwapLeg}
-            onRemoveLeg={handleRemoveLeg}
-            onCopySummary={handleCopySummary}
-            onResetSlip={handleResetSlip}
-            onQuickGenerate={handleGenerateAuto}
-            isLoading={isGeneratingAuto || isBuildingManual}
-          />
-        </div>
-      </main>
-
-      {/* Mobile Sticky Bottom Bar untuk akses cepat ke Bet Slip */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800/90 bg-[#09090B]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+      {/* Mobile Sticky Bottom Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#0A0C0B]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Bet Slip ({slipLegs.length} Leg)
-              </div>
-              <div className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
-                {slipLegs.length > 0
-                  ? `${totalOddsQuick.toFixed(2)}x • ${formatRupiahPlain(
-                      stake * totalOddsQuick
-                    )}`
-                  : 'Belum ada leg'}
-              </div>
+          <div>
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              LIVE SLIP ({String(slipLegs.length).padStart(2, '0')} LEG)
+            </div>
+            <div className="font-mono text-xs font-bold tabular-nums text-[#D4FF00]">
+              {slipLegs.length > 0
+                ? `${totalOddsQuick.toFixed(2)}x • ${formatRupiahPlain(
+                    stake * totalOddsQuick
+                  )}`
+                : 'Belum ada leg aktif'}
             </div>
           </div>
 
@@ -338,10 +378,10 @@ export default function App() {
                 .getElementById('bet-slip-panel')
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-[#121215] px-3 py-1.5 text-xs font-medium text-zinc-100"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#D4FF00] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A0C0B]"
           >
             <span>Lihat Slip</span>
-            <ArrowDown className="h-3.5 w-3.5 text-emerald-400" />
+            <ArrowDown className="h-3.5 w-3.5 stroke-[2.5]" />
           </button>
         </div>
       </div>
@@ -352,9 +392,9 @@ export default function App() {
           key={toast.id}
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 right-4 z-40 flex items-center gap-2 rounded-xl border border-zinc-700/80 bg-[#121215] px-3.5 py-2.5 text-xs font-medium text-zinc-100 lg:bottom-5"
+          className="fixed bottom-16 right-4 z-40 flex items-center gap-2 rounded-full border border-[#D4FF00]/50 bg-[#131614] px-4 py-2.5 text-xs font-semibold text-white lg:bottom-6"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D4FF00]" />
           <span>{toast.message}</span>
         </div>
       )}
