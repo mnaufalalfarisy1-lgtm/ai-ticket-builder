@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Environment variables (wajib biar API Key aman)
+.env
+.env.local
+.env.*.local
+
+# Build output
+dist/
+build/
+
+# Logs & sistem
+*.log
+.DS_Store
