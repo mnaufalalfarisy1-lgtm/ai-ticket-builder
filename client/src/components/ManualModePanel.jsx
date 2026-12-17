@@ -689,7 +689,7 @@ export default function ManualModePanel({
               </span>
               <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[#D4FF00]">
                 <Globe className="h-3 w-3" />
-                GOOGLE SEARCH GROUNDING
+                TAVILY WEB RESEARCH
               </span>
             </div>
 
@@ -727,7 +727,7 @@ export default function ManualModePanel({
               <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#D4FF00]/30 bg-[#D4FF00]/[0.06] px-3.5 py-2.5 text-xs text-[#D4FF00]">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                 <span>
-                  AI sedang mencari data xG & kabar cedera terbaru...
+                  Meriset cedera, lineup & statistik xG terbaru via web...
                 </span>
               </div>
             )}
@@ -740,7 +740,7 @@ export default function ManualModePanel({
             >
               <span className="font-display text-base font-black uppercase tracking-wide sm:text-lg">
                 {isBuildingParlay
-                  ? 'AI SEDANG MENCARI DATA XG & KABAR CEDERA...'
+                  ? 'MERISET CEDERA, LINEUP & XG VIA WEB...'
                   : 'ANALISIS & SUSUN PARLAY'}
               </span>
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0A0C0B] text-[#D4FF00] transition-transform group-hover:translate-x-0.5">

@@ -1,14 +1,19 @@
 import { GoogleGenAI } from '@google/genai';
+import { researchMatchesBatch } from './researchService.js';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-const MODEL_FALLBACKS = [
-  DEFAULT_MODEL,
-  'gemini-3.5-flash-lite',
+const DEFAULT_PRIMARY_MODEL =
+  process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash';
+const FALLBACK_MODELS = [
   'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-].filter((model, idx, arr) => arr.indexOf(model) === idx);
+];
+const PRIMARY_MODELS = [DEFAULT_PRIMARY_MODEL, ...FALLBACK_MODELS].filter(
+  (model, idx, arr) => arr.indexOf(model) === idx
+);
 
 let preferredActiveModel = null;
+let discoveredFallbackModels = null;
 
 function getAIClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -19,111 +24,207 @@ function getAIClient() {
     err.statusCode = 500;
     throw err;
   }
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: 35000,
+      retryOptions: { attempts: 1 },
+    },
+  });
 }
 
-function parseGeminiErrorDetails(err) {
-  const status = Number(err?.statusCode || err?.status) || 500;
-  const rawMsg = String(err?.message || '');
-
-  let cleanMessage = rawMsg;
+function extractConciseErrorMessage(err) {
+  const raw = String(err?.message || 'Unknown Gemini API error').trim();
   try {
-    if (rawMsg.trim().startsWith('{')) {
-      const parsed = JSON.parse(rawMsg);
-      cleanMessage = parsed?.error?.message || cleanMessage;
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      return parsed?.error?.message || raw;
     }
   } catch {
-    // Biarkan rawMsg bila bukan JSON
+    // Biarkan pesan asli
+  }
+  return raw;
+}
+
+function extractResponseText(response) {
+  if (!response) return '';
+  if (typeof response.text === 'string' && response.text.trim()) {
+    return response.text.trim();
+  }
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+    if (joined) return joined;
+  }
+  return '';
+}
+
+async function discoverFlashModels(ai) {
+  if (Array.isArray(discoveredFallbackModels)) {
+    return discoveredFallbackModels;
   }
 
-  if (status === 429 || cleanMessage.includes('RESOURCE_EXHAUSTED')) {
+  try {
+    const pager = await ai.models.list();
+    const list = [];
+    for await (const modelObj of pager) {
+      const rawName = String(modelObj?.name || '').replace(/^models\//, '');
+      const actions = modelObj?.supportedActions || [];
+      const isTextFlash =
+        rawName.includes('gemini') &&
+        rawName.includes('flash') &&
+        !rawName.includes('image') &&
+        !rawName.includes('banana') &&
+        !rawName.includes('tts') &&
+        !rawName.includes('audio') &&
+        !PRIMARY_MODELS.includes(rawName) &&
+        actions.includes('generateContent');
+
+      if (isTextFlash) {
+        list.push(rawName);
+      }
+    }
+
+    // Prioritaskan varian flash-lite / flash stabil terlebih dahulu
+    list.sort((a, b) => {
+      const score = (name) =>
+        name.includes('flash-lite') ? 0 : name.includes('flash') ? 1 : 2;
+      return score(a) - score(b);
+    });
+
+    discoveredFallbackModels = list.slice(0, 4);
+    return discoveredFallbackModels;
+  } catch (err) {
+    console.warn(
+      `[Gemini] Gagal membaca daftar model via models.list(): ${extractConciseErrorMessage(err)}`
+    );
+    return [];
+  }
+}
+
+function buildWrappedError(err, fallbackMsg = 'Terjadi kesalahan pada Gemini API.') {
+  const status = Number(err?.statusCode || err?.status) || 500;
+  const cleanMsg = extractConciseErrorMessage(err);
+
+  if (status === 429 || cleanMsg.includes('RESOURCE_EXHAUSTED')) {
     const wrapped = new Error(
-      'Kuota Gemini API tercapai (429). Tunggu beberapa saat lalu coba lagi, atau periksa kuota billing / model di Google AI Studio.'
+      'Kuota Gemini API tercapai (429). Silakan coba beberapa saat lagi.'
     );
     wrapped.statusCode = 429;
     return wrapped;
   }
 
-  const wrapped = new Error(cleanMessage || 'Terjadi kesalahan pada Gemini API.');
+  const wrapped = new Error(cleanMsg || fallbackMsg);
   wrapped.statusCode = status;
   return wrapped;
 }
 
-async function generateWithModelFallback(ai, requestPayload) {
-  const orderedModels = preferredActiveModel
+/**
+ * Menjalankan generateContent dengan strict JSON, validasi teks tidak kosong,
+ * dan logging ringkas status + pesan error asli bila model gagal.
+ */
+async function generateStrictJson(ai, requestPayload) {
+  const tryModels = async (modelsQueue) => {
+    let lastError = null;
+    let allNotFound = true;
+
+    for (const model of modelsQueue) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          ...requestPayload,
+          config: {
+            temperature: 0.25,
+            ...(requestPayload.config || {}),
+            responseMimeType: 'application/json',
+          },
+        });
+
+        const text = extractResponseText(response);
+        if (!text) {
+          allNotFound = false;
+          const finishReason =
+            response?.candidates?.[0]?.finishReason || 'EMPTY_RESPONSE';
+          console.warn(
+            `[Gemini] Model "${model}" gagal (status 502): Respons teks kosong (${finishReason}).`
+          );
+          const emptyErr = new Error(
+            `Model "${model}" mengembalikan respons teks kosong (${finishReason}).`
+          );
+          emptyErr.statusCode = 502;
+          lastError = emptyErr;
+          continue;
+        }
+
+        preferredActiveModel = model;
+        return { response, text, model };
+      } catch (err) {
+        lastError = err;
+        const status = Number(err?.statusCode || err?.status) || 500;
+        const conciseMsg = extractConciseErrorMessage(err);
+        if (status !== 404 && !conciseMsg.includes('NOT_FOUND')) {
+          allNotFound = false;
+        }
+        console.warn(
+          `[Gemini] Model "${model}" gagal (status ${status}): ${conciseMsg.slice(0, 220)}`
+        );
+
+        const isRetryableStatus =
+          status === 404 ||
+          status === 429 ||
+          status === 503 ||
+          status === 504 ||
+          conciseMsg.includes('NOT_FOUND') ||
+          conciseMsg.includes('RESOURCE_EXHAUSTED') ||
+          conciseMsg.includes('UNAVAILABLE') ||
+          conciseMsg.includes('Deadline expired') ||
+          conciseMsg.includes('high demand');
+
+        if (!isRetryableStatus) {
+          break;
+        }
+      }
+    }
+
+    return { error: lastError, allNotFound };
+  };
+
+  const initialQueue = preferredActiveModel
     ? [
         preferredActiveModel,
-        ...MODEL_FALLBACKS.filter((m) => m !== preferredActiveModel),
+        ...PRIMARY_MODELS.filter((m) => m !== preferredActiveModel),
       ]
-    : MODEL_FALLBACKS;
+    : PRIMARY_MODELS;
 
-  let lastError;
-
-  for (let i = 0; i < orderedModels.length; i += 1) {
-    const model = orderedModels[i];
-    try {
-      const result = await ai.models.generateContent({
-        model,
-        ...requestPayload,
-      });
-      preferredActiveModel = model;
-      return result;
-    } catch (err) {
-      lastError = err;
-      const msg = String(err?.message || '');
-      const status = err?.status || err?.statusCode;
-      const shouldTryNext =
-        status === 404 ||
-        status === 503 ||
-        msg.includes('NOT_FOUND') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('high demand') ||
-        msg.includes('no longer available');
-
-      if (shouldTryNext && i < orderedModels.length - 1) {
-        console.warn(
-          `[Gemini] Model "${model}" gagal (${status || 'error'}), mencoba fallback ke "${orderedModels[i + 1]}".`
-        );
-        continue;
-      }
-
-      // Jika 429 terjadi dan masih ada model lain (dan bukan kasus tool search yang akan ditangani caller)
-      if (status === 429 && !requestPayload?.config?.tools && i < orderedModels.length - 1) {
-        console.warn(
-          `[Gemini] Kuota model "${model}" penuh (429), mencoba "${orderedModels[i + 1]}".`
-        );
-        continue;
-      }
-
-      throw parseGeminiErrorDetails(err);
-    }
+  const firstAttempt = await tryModels(initialQueue);
+  if (firstAttempt.text) {
+    return firstAttempt;
   }
 
-  throw parseGeminiErrorDetails(lastError);
-}
-
-async function generateWithOptionalGrounding(ai, requestPayload) {
-  try {
-    const response = await generateWithModelFallback(ai, requestPayload);
-    return { response, groundingUsed: true };
-  } catch (err) {
-    const hasSearchTools = Boolean(requestPayload?.config?.tools?.length);
-    if (hasSearchTools && err?.statusCode === 429) {
+  // Jika semua model utama 404 (mis. deprecated untuk API key baru), temukan model aktif via API
+  if (firstAttempt.allNotFound) {
+    const discovered = await discoverFlashModels(ai);
+    if (discovered.length > 0) {
       console.warn(
-        '[Gemini] Kuota Google Search Grounding terbatas (429), beralih ke analisis model langsung tanpa live Search Grounding.'
+        `[Gemini] Semua model utama 404, mencoba model aktif dari API key: ${discovered.join(', ')}`
       );
-      const { tools: _omitted, ...restConfig } = requestPayload.config;
-      const response = await generateWithModelFallback(ai, {
-        ...requestPayload,
-        config: {
-          ...restConfig,
-          responseMimeType: 'application/json',
-        },
-      });
-      return { response, groundingUsed: false };
+      const retryAttempt = await tryModels(discovered);
+      if (retryAttempt.text) {
+        return retryAttempt;
+      }
+      if (retryAttempt.error) {
+        throw buildWrappedError(retryAttempt.error);
+      }
     }
-    throw err;
   }
+
+  throw buildWrappedError(
+    firstAttempt.error,
+    'Semua model kandidat Gemini gagal mengembalikan JSON yang valid.'
+  );
 }
 
 /**
@@ -204,6 +305,91 @@ function toSafeOdds(val, fallback = 1.75) {
   return Number(num.toFixed(2));
 }
 
+export function formatImpliedProbability(odds) {
+  const num = Number.parseFloat(odds);
+  if (!Number.isFinite(num) || num <= 1.0) return null;
+  return `${(100 / num).toFixed(1)}%`;
+}
+
+function buildImpliedProbMap(record) {
+  if (!record || typeof record !== 'object') return null;
+  const probs = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (k === 'point' || k === 'impliedProbability') continue;
+    const prob = formatImpliedProbability(v);
+    if (prob) probs[k] = prob;
+  }
+  return Object.keys(probs).length > 0 ? probs : null;
+}
+
+export function enrichOddsWithImpliedProbability(oddsData) {
+  if (oddsData === null || oddsData === undefined) return oddsData;
+
+  if (typeof oddsData !== 'object') {
+    const safeOdds = toSafeOdds(oddsData, 1.75);
+    return {
+      odds: safeOdds,
+      impliedProbability: formatImpliedProbability(safeOdds),
+    };
+  }
+
+  const enriched = {};
+
+  if (oddsData.h2h) {
+    enriched.h2h = {
+      ...oddsData.h2h,
+      impliedProbability: buildImpliedProbMap(oddsData.h2h),
+    };
+  }
+
+  if (oddsData.totals) {
+    enriched.totals = {
+      ...oddsData.totals,
+      impliedProbability: buildImpliedProbMap(oddsData.totals),
+    };
+  }
+
+  if (oddsData.derived) {
+    enriched.derived = {};
+    if (oddsData.derived.doubleChance) {
+      enriched.derived.doubleChance = {
+        ...oddsData.derived.doubleChance,
+        impliedProbability: buildImpliedProbMap(oddsData.derived.doubleChance),
+      };
+    }
+    if (oddsData.derived.ah0) {
+      enriched.derived.ah0 = {
+        ...oddsData.derived.ah0,
+        impliedProbability: buildImpliedProbMap(oddsData.derived.ah0),
+      };
+    }
+  }
+
+  return enriched;
+}
+
+function attachImpliedProbabilityToMatch(item) {
+  if (!item || typeof item !== 'object') return item;
+
+  if (item.odds && typeof item.odds === 'object') {
+    return {
+      ...item,
+      odds: enrichOddsWithImpliedProbability(item.odds),
+    };
+  }
+
+  if (item.odds !== undefined && item.odds !== null) {
+    const safeOdds = toSafeOdds(item.odds, 1.75);
+    return {
+      ...item,
+      odds: safeOdds,
+      impliedProbability: formatImpliedProbability(safeOdds),
+    };
+  }
+
+  return item;
+}
+
 function normalizeExtractedRow(row, index) {
   const marketText = String(row?.market || row?.selection || '1X2').trim();
   return {
@@ -216,23 +402,61 @@ function normalizeExtractedRow(row, index) {
   };
 }
 
-function normalizeAnalyzedLeg(row, index) {
+function normalizeSources(rawSources = [], researchItem = null) {
+  if (Array.isArray(researchItem?.sources) && researchItem.sources.length > 0) {
+    return researchItem.sources.slice(0, 2).map((s) => ({
+      title: String(s.title || 'Sumber Riset').trim(),
+      url: String(s.url).trim(),
+    }));
+  }
+
+  if (Array.isArray(rawSources)) {
+    return rawSources
+      .filter((s) => s?.url && /^https?:\/\//i.test(String(s.url)))
+      .slice(0, 2)
+      .map((s) => ({
+        title: String(s.title || 'Sumber Riset').trim(),
+        url: String(s.url).trim(),
+      }));
+  }
+
+  return [];
+}
+
+function findResearchItemForMatch(researchItems = [], matchName = '') {
+  const normalizedTarget = String(matchName || '').toLowerCase().trim();
+  if (!normalizedTarget) return null;
+
+  return (
+    researchItems.find((item) => {
+      const candidate = String(item?.match || '').toLowerCase().trim();
+      return (
+        candidate === normalizedTarget ||
+        candidate.includes(normalizedTarget) ||
+        normalizedTarget.includes(candidate)
+      );
+    }) || null
+  );
+}
+
+function normalizeAnalyzedLeg(row, index, researchItems = []) {
   const marketText = String(row?.market || row?.selection || '1X2').trim();
   const confidenceRaw = Number.parseInt(row?.confidence, 10);
   const confidence = Number.isFinite(confidenceRaw)
     ? Math.min(99, Math.max(1, confidenceRaw))
     : 72;
 
+  const matchName = String(row?.match || `Match ${index + 1}`).trim();
+  const researchMatchData = findResearchItemForMatch(researchItems, matchName);
+
   return {
     id: String(row?.id || `ai-leg-${Date.now()}-${index + 1}`),
     matchId: String(
       row?.matchId ||
-        String(row?.match || `match-${index}`)
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
+        matchName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     ),
     league: String(row?.league || 'Football').trim(),
-    match: String(row?.match || `Match ${index + 1}`).trim(),
+    match: matchName,
     kickoffWib: String(row?.kickoffWib || 'TBA WIB').trim(),
     market: marketText,
     selection: marketText,
@@ -241,43 +465,45 @@ function normalizeAnalyzedLeg(row, index) {
     analysis: {
       xgForm: String(
         row?.analysis?.xgForm ||
-          'Data xG dan tren performa kandang-tandang mendukung pemilihan market ini.'
+          'Data xG dan performa terkini mengacu pada ringkasan riset web tersedia.'
       ).trim(),
       squadInjury: String(
         row?.analysis?.squadInjury ||
-          'Komposisi pemain inti terpantau siap tampil tanpa kendala rotasi besar.'
+          'Detail cedera atau lineup spesifik belum terkonfirmasi lengkap di hasil riset.'
       ).trim(),
       tactics: String(
         row?.analysis?.tactics ||
-          'Pendekatan taktis kedua tim menciptakan celah peluang yang sesuai target market.'
+          'Pendekatan taktis tim dianalisis berdasarkan gaya bermain pada preview laga.'
       ).trim(),
       matchContext: String(
         row?.analysis?.matchContext ||
-          'Motivasi poin penuh menjaga intensitas kompetitif sepanjang laga.'
+          'Urgensi laga merujuk pada posisi klasemen dan konteks jadwal terkini.'
       ).trim(),
       valueOdds: String(
         row?.analysis?.valueOdds ||
-          'Perbandingan implied probability menunjukkan margin nilai yang sehat.'
+          'Kalkulasi implied probability (1 / odds) dibanding estimasi peluang berbasis riset.'
       ).trim(),
     },
+    sources: normalizeSources(row?.sources, researchMatchData),
   };
 }
 
-const FIVE_PILLAR_SYSTEM_PROMPT = `Anda adalah Analis Sepak Bola Kuantitatif & Pakar Value Betting profesional.
-Tugas Anda adalah melakukan analisis objektif terhadap pertandingan sepak bola menggunakan **Rubrik Analisis 5 Pilar**:
-1. **xG & Form (xgForm)**: Metrik Expected Goals (xG), Expected Goals Against (xGA), shot quality, dan performa kandang-tandang 5–8 laga terakhir.
-2. **Skuad / Cedera / Rotasi (squadInjury)**: Kabar cedera pemain kunci, skorsing/akumulasi kartu, potensi rotasi akibat jadwal padat (Liga/UCL/Cup).
-3. **Benturan Taktik (tactics)**: Kecocokan gaya main (high press vs build-up, low block vs sayap cepat, duel set-piece, garis pertahanan tinggi).
-4. **Konteks Laga (matchContext)**: Urgensi klasemen (perburuan gelar, zona Eropa, degradasi), rivalitas derby, dan faktor kandang.
-5. **Value Odds (valueOdds)**: Kalkulasi implied probability (1 / odds * 100%) dibanding probabilitas riil model untuk menilai apakah odds dari platform user memiliki +EV / risiko sehat sesuai profil risiko:
-   - "Safe Value" (5x–15x): prioritaskan probabilitas tinggi, varians rendah (Double Chance, AH 0.0, Over 1.5/2.5 aman, favorit kandang kuat).
-   - "Balanced" (20x–50x): keseimbangan +EV optimal pada market utama (1X2, BTTS, Over 2.5, AH kompetitif).
-   - "Longshot" (80x++): toleransi varians lebih tinggi namun tetap berbasis analisis realistis (away value, draw taktis, over 3.5).
+const STRICT_GROUNDING_SYSTEM_PROMPT = `Anda adalah Analis Sepak Bola Kuantitatif & Pakar Value Betting profesional.
+Tugas Anda adalah menganalisis pertandingan sepak bola berdasarkan **Data Riset Web Tavily** dan **Angka Odds** yang disediakan user menggunakan **Rubrik Analisis 5 Pilar**:
+1. **xG & Form (xgForm)**: Metrik Expected Goals (xG), Expected Goals Against (xGA), shot quality, dan performa kandang-tandang terkini yang ada pada data riset.
+2. **Skuad / Cedera / Rotasi (squadInjury)**: Kabar cedera pemain, skorsing, prediksi lineup, atau kelelahan jadwal yang tercantum di data riset.
+3. **Benturan Taktik (tactics)**: Kecocokan gaya main, pressing, dan celah pertahanan berdasarkan data riset.
+4. **Konteks Laga (matchContext)**: Urgensi klasemen, derby, atau fase kompetisi.
+5. **Value Odds (valueOdds)**: Kalkulasi implied probability (1 / odds * 100%) dibanding peluang riil dari riset untuk profil risiko:
+   - "Safe Value" (5x–15x): prioritaskan probabilitas tinggi, varians rendah.
+   - "Balanced" (20x–50x): keseimbangan +EV optimal pada market utama & gol.
+   - "Longshot" (80x++): varians tinggi mengejar odds besar yang tetap masuk akal.
 
-ATURAN KETAT OUTPUT:
-- Gunakan Google Search (bila tersedia) untuk mencari kabar cedera, prediksi lineup, jadwal padat, dan statistik xG terbaru sebelum menentukan pilihan dan confidence score.
-- Setiap ringkasan pilar WAJIB ditulis dalam Bahasa Indonesia yang tajam, faktual, dan ringkas (1–2 kalimat padat per pilar).
-- Output WAJIB berupa JSON murni tanpa teks pengantar, tanpa penjelasan di luar JSON.`;
+ATURAN ANTI-HALUSINASI MUTLAK:
+- Analisis 5 pilar WAJIB merujuk langsung pada data riset web Tavily dan angka odds yang diberikan dalam prompt.
+- DILARANG KERAS mengarang nama pemain cedera, skor pertandingan terakhir, atau susunan lineup yang TIDAK tercantum di data riset. Jika suatu detail (misalnya nama pemain cedera atau angka xG pasti) tidak muncul di hasil riset, tuliskan secara jujur dan eksplisit bahwa info tersebut belum terkonfirmasi di riset terkini.
+- Setiap pilar ditulis dalam Bahasa Indonesia yang tajam, faktual, dan ringkas (1–2 kalimat padat per pilar).
+- Output WAJIB berupa JSON murni valid sesuai skema yang diminta.`;
 
 /**
  * 1. Ekstrak daftar pertandingan & odds dari multi-screenshot dan/atau teks mentah via Gemini Vision.
@@ -290,7 +516,7 @@ export async function extractOddsFromInput({ images = [], rawText = '' }) {
       text: `Baca seluruh screenshot sportsbook dan/atau teks daftar pertandingan berikut dengan sangat teliti.
 Ekstrak setiap baris pertandingan, nama liga (jika tertera atau bisa diidentifikasi dari klub; jika tidak jelas tulis "Football"), jam kickoff (format "HH:MM WIB" jika terlihat, jika tidak tulis "TBA WIB"), pilihan market/taruhan, dan angka odds desimal persis seperti yang tertera.
 
-Kembalikan HANYA JSON array murni dengan skema persis berikut:
+Kembalikan JSON array murni dengan skema persis berikut:
 [
   {
     "id": "ocr-1",
@@ -323,17 +549,16 @@ Jika ada teks mentah di bawah ini, gabungkan juga bersama hasil pembacaan gambar
     });
   }
 
-  const response = await generateWithModelFallback(ai, {
+  const { text } = await generateStrictJson(ai, {
     contents: parts,
     config: {
       systemInstruction:
-        'Anda adalah mesin OCR Sportsbook presisi tinggi. Tugas Anda mengekstrak nama pertandingan sepak bola, liga, waktu kickoff, pilihan market, dan angka odds desimal secara akurat ke dalam JSON array valid.',
-      responseMimeType: 'application/json',
+        'Anda adalah mesin OCR Sportsbook presisi tinggi. Ekstrak nama pertandingan sepak bola, liga, waktu kickoff, pilihan market, dan angka odds desimal ke dalam JSON array valid.',
       temperature: 0.1,
     },
   });
 
-  const parsed = parseAIJson(response.text);
+  const parsed = parseAIJson(text);
   const rawArray = Array.isArray(parsed)
     ? parsed
     : Array.isArray(parsed?.matches)
@@ -344,7 +569,7 @@ Jika ada teks mentah di bawah ini, gabungkan juga bersama hasil pembacaan gambar
 }
 
 /**
- * 2. Analisis & susun parlay dari match input manual/OCR menggunakan Google Search Grounding (dengan fallback otomatis bila kuota Search habis).
+ * 2. Analisis & susun parlay Mode Manual (Search-Then-Analyze via Tavily + Strict JSON Gemini).
  */
 export async function analyzeManualParlay({
   matches = [],
@@ -357,6 +582,13 @@ export async function analyzeManualParlay({
     Math.min(matches.length, Number(targetLegs) || matches.length)
   );
 
+  // Tahap Search: Riset web via Tavily (maks 10 laga, cache 4 jam, gagal total -> error)
+  const research = await researchMatchesBatch(matches, 10);
+
+  const matchesWithImplied = matches.map((m) =>
+    attachImpliedProbabilityToMatch(m)
+  );
+
   const profileLabel =
     riskProfile === 'safe'
       ? 'Safe Value (5x–15x, konservatif & probabilitas tinggi)'
@@ -364,14 +596,16 @@ export async function analyzeManualParlay({
         ? 'Longshot (80x++, agresif mengejar value odds tinggi)'
         : 'Balanced (20x–50x, keseimbangan EV & risiko)';
 
-  const prompt = `Analisis daftar pertandingan berikut (cek kabar cedera, lineup, jadwal padat, xG terkini) dan susun ${desiredCount} leg parlay terbaik sesuai Profil Risiko: ${profileLabel}.
+  const prompt = `Analisis daftar pertandingan berikut berdasarkan DATA RISET WEB TAVILY di bawah dan susun ${desiredCount} leg parlay utama sesuai Profil Risiko: ${profileLabel}.
+Jika terdapat laga kandidat tersisa di daftar yang belum terpakai di "legs", susun juga maksimal 2–3 "backupLegs" (tanpa duplikasi laga dengan "legs"); jika seluruh laga sudah masuk "legs", isi "backupLegs": [].
 
-Daftar pertandingan & odds dari platform user:
-${JSON.stringify(matches, null, 2)}
+Daftar pertandingan, odds, & impliedProbability dari platform user:
+${JSON.stringify(matchesWithImplied, null, 2)}
 
-Petunjuk penting:
-- Pertahankan angka odds yang relevan dengan platform user jika market pilihannya sama, atau rekomendasikan market yang lebih sehat jika diperlukan sesuai profil risiko ${riskProfile}.
-- Kembalikan HANYA JSON object murni dengan struktur persis berikut:
+DATA RISET WEB TAVILY TERKINI (RUJUKAN WAJIB):
+${research.combinedSummary}
+
+Skema JSON output wajib:
 {
   "legs": [
     {
@@ -383,26 +617,26 @@ Petunjuk penting:
       "odds": 1.85,
       "confidence": 81,
       "analysis": {
-        "xgForm": "Ringkasan metrik xG & performa kandang-tandang...",
-        "squadInjury": "Kabar cedera, skorsing & rotasi skuad terbaru...",
-        "tactics": "Analisis benturan taktik kedua tim...",
-        "matchContext": "Konteks urgensi klasemen / derby / jadwal...",
-        "valueOdds": "Kalkulasi implied probability vs odds user..."
+        "xgForm": "...",
+        "squadInjury": "...",
+        "tactics": "...",
+        "matchContext": "...",
+        "valueOdds": "..."
       }
     }
-  ]
+  ],
+  "backupLegs": []
 }`;
 
-  const { response, groundingUsed } = await generateWithOptionalGrounding(ai, {
+  const { text } = await generateStrictJson(ai, {
     contents: prompt,
     config: {
-      systemInstruction: FIVE_PILLAR_SYSTEM_PROMPT,
-      tools: [{ googleSearch: {} }],
-      temperature: 0.3,
+      systemInstruction: STRICT_GROUNDING_SYSTEM_PROMPT,
+      temperature: 0.25,
     },
   });
 
-  const parsed = parseAIJson(response.text);
+  const parsed = parseAIJson(text);
   const rawLegs = Array.isArray(parsed)
     ? parsed
     : Array.isArray(parsed?.legs)
@@ -413,18 +647,32 @@ Petunjuk penting:
     throw new Error('AI tidak mengembalikan daftar leg yang valid.');
   }
 
-  const groundingQueries =
-    response.candidates?.[0]?.groundingMetadata?.webSearchQueries || [];
+  const rawBackups = Array.isArray(parsed?.backupLegs) ? parsed.backupLegs : [];
+  const mainLegs = rawLegs.map((leg, idx) =>
+    normalizeAnalyzedLeg(leg, idx, research.items)
+  );
+  const mainMatchNames = new Set(mainLegs.map((l) => l.match.toLowerCase()));
+
+  const backupLegs = rawBackups
+    .filter((b) => b?.match && !mainMatchNames.has(String(b.match).toLowerCase()))
+    .slice(0, 3)
+    .map((b, idx) =>
+      normalizeAnalyzedLeg(
+        { ...b, id: b.id || `backup-manual-${Date.now()}-${idx}` },
+        idx,
+        research.items
+      )
+    );
 
   return {
-    legs: rawLegs.map((leg, idx) => normalizeAnalyzedLeg(leg, idx)),
-    groundingUsed,
-    groundingQueries,
+    legs: mainLegs,
+    backupLegs,
+    researchCount: research.items.length,
   };
 }
 
 /**
- * 3. Cari 1 leg pengganti dengan Google Search Grounding untuk tombol Swap/Reroll Leg.
+ * 3. Cari 1 leg pengganti via Tavily Research + Strict JSON Gemini untuk tombol Swap/Reroll Leg.
  */
 export async function swapSingleLeg({
   rejectedLeg,
@@ -446,28 +694,39 @@ export async function swapSingleLeg({
         )
       );
     })
-    .slice(0, 14);
+    .slice(0, 8);
+
+  // Tahap Search: Riset kandidat pengganti (atau rejectedLeg bila pool cadangan kosong)
+  const researchTargets =
+    candidatePool.length > 0 ? candidatePool : [rejectedLeg];
+  const research = await researchMatchesBatch(researchTargets, 8);
 
   const targetOdds = toSafeOdds(rejectedLeg?.odds, 1.75);
+  const rejectedLegWithImplied = attachImpliedProbabilityToMatch(rejectedLeg);
+  const candidatePoolWithImplied = candidatePool.map((c) =>
+    attachImpliedProbabilityToMatch(c)
+  );
 
   const prompt = `User ingin MENUKAR (swap/reroll) 1 leg berikut dari Bet Slip karena ingin opsi risiko yang lebih sehat atau peluang lebih meyakinkan.
 
 Leg yang ditolak / diganti:
-${JSON.stringify(rejectedLeg, null, 2)}
+${JSON.stringify(rejectedLegWithImplied, null, 2)}
 
-Daftar pertandingan yang SUDAH ADA di Bet Slip (DILARANG dipilih ulang agar tidak duplikat):
+Pertandingan yang SUDAH ADA di Bet Slip (DILARANG dipilih ulang bila ada kandidat lain di pool):
 ${JSON.stringify(activeMatchNames)}
 
-Daftar kandidat pertandingan cadangan yang tersedia:
-${JSON.stringify(candidatePool, null, 2)}
+Daftar kandidat pertandingan cadangan & impliedProbability yang tersedia:
+${JSON.stringify(candidatePoolWithImplied, null, 2)}
+
+DATA RISET WEB TAVILY TERKINI (RUJUKAN WAJIB):
+${research.combinedSummary}
 
 Profil Risiko aktif: ${riskProfile}
 Kisaran target odds pengganti yang ideal: sekitar ${(targetOdds * 0.75).toFixed(2)} – ${(targetOdds * 1.3).toFixed(2)}.
 
 Tugas Anda:
-1. Cek kabar cedera, lineup, jadwal, dan performa terkini kandidat pertandingan.
-2. Pilih TEPAT 1 leg pengganti (prioritaskan kandidat dari daftar cadangan jika cocok, atau laga sepak bola resmi aktif lain yang tidak duplikat dengan slip) dengan market paling sehat dan +EV.
-3. Kembalikan HANYA 1 JSON object murni (BUKAN array) dengan skema persis:
+1. Pilih TEPAT 1 leg pengganti terbaik dari kandidat di atas (atau alternatif market jauh lebih aman pada laga teriset bila pool cadangan kosong) merujuk ketat pada data riset Tavily.
+2. Kembalikan 1 JSON object murni (BUKAN array) dengan skema persis:
 {
   "id": "swap-leg-1",
   "league": "Nama Liga",
@@ -485,16 +744,15 @@ Tugas Anda:
   }
 }`;
 
-  const { response, groundingUsed } = await generateWithOptionalGrounding(ai, {
+  const { text } = await generateStrictJson(ai, {
     contents: prompt,
     config: {
-      systemInstruction: FIVE_PILLAR_SYSTEM_PROMPT,
-      tools: [{ googleSearch: {} }],
-      temperature: 0.35,
+      systemInstruction: STRICT_GROUNDING_SYSTEM_PROMPT,
+      temperature: 0.25,
     },
   });
 
-  const parsed = parseAIJson(response.text);
+  const parsed = parseAIJson(text);
   const rawLeg = Array.isArray(parsed)
     ? parsed[0]
     : parsed?.leg || parsed?.legs?.[0] || parsed;
@@ -503,20 +761,26 @@ Tugas Anda:
     throw new Error('AI gagal menyusun leg pengganti yang valid.');
   }
 
-  return {
-    ...normalizeAnalyzedLeg(
-      {
-        ...rawLeg,
-        id: `swap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      },
-      0
-    ),
-    groundingUsed,
-  };
+  const matchedCandidate = candidatePool.find(
+    (c) =>
+      String(c?.match || '').toLowerCase() ===
+      String(rawLeg.match || '').toLowerCase()
+  );
+
+  return normalizeAnalyzedLeg(
+    {
+      ...rawLeg,
+      id: `swap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      league: matchedCandidate?.league || rawLeg.league,
+      kickoffWib: matchedCandidate?.kickoffWib || rawLeg.kickoffWib,
+    },
+    0,
+    research.items
+  );
 }
 
 /**
- * 4. Pilih & analisis kombinasi parlay Mode Auto dari jadwal & odds real The Odds API.
+ * 4. Pilih & analisis kombinasi parlay Mode Auto (The Odds API + Tavily Search + Strict JSON Gemini).
  */
 export async function generateAutoParlayWithAI({
   date,
@@ -532,6 +796,11 @@ export async function generateAutoParlayWithAI({
     Math.min(matches.length, Number(targetLegs) || 5)
   );
 
+  // Riset hingga 10 laga kandidat terawal di tanggal tersebut via Tavily (cache 4 jam)
+  const researchCandidateCount = Math.min(10, matches.length);
+  const researchedPool = matches.slice(0, researchCandidateCount);
+  const research = await researchMatchesBatch(researchedPool, 10);
+
   const profileLabel =
     riskProfile === 'safe'
       ? 'Safe Value (target total odds 5x–15x, prioritaskan probabilitas tinggi & varians rendah)'
@@ -542,29 +811,33 @@ export async function generateAutoParlayWithAI({
   const marketInstruction =
     Array.isArray(preferredMarkets) && preferredMarkets.length > 0
       ? `Prioritaskan tipe market berikut: ${preferredMarkets.join(', ')}. (Gunakan angka odds real h2h/totals yang tersedia atau nilai derived Double Chance / AH 0.0 bila diminta).`
-      : 'Bebas memilih market paling +EV (prioritaskan market h2h / 1X2 atau totals Over/Under 2.5 yang memiliki harga real di daftar laga).';
+      : 'Bebas memilih market paling +EV (prioritaskan market h2h / 1X2 atau totals Over/Under yang memiliki harga real di daftar laga).';
 
-  const compactMatches = matches.slice(0, 32).map((m) => ({
+  const compactMatches = researchedPool.map((m) => ({
     id: m.id,
     league: m.league,
     kickoffWib: m.kickoffWib,
     match: m.match,
     bookmaker: m.bookmaker,
-    odds: m.odds,
+    odds: enrichOddsWithImpliedProbability(m.odds),
   }));
 
   const prompt = `Tanggal pertandingan (WIB): ${date}
 Profil Risiko: ${profileLabel}
-Jumlah Leg yang Diminta: ${desiredLegs} leg (pilih TEPAT ${desiredLegs} pertandingan berbeda dari daftar di bawah; JANGAN mengarang pertandingan di luar daftar!).
+Jumlah Leg Utama yang Diminta: ${desiredLegs} leg (pilih TEPAT ${desiredLegs} pertandingan berbeda dari daftar di bawah; JANGAN mengarang pertandingan di luar daftar!).
 Preferensi Market: ${marketInstruction}
 
-Daftar jadwal & odds pasar real dari The Odds API:
+Daftar jadwal, odds pasar real & impliedProbability dari The Odds API:
 ${JSON.stringify(compactMatches, null, 2)}
 
+DATA RISET WEB TAVILY TERKINI (RUJUKAN WAJIB):
+${research.combinedSummary}
+
 Aturan wajib:
-1. Gunakan Google Search (bila tersedia) untuk memverifikasi kabar cedera, prediksi lineup, rotasi, dan statistik xG terbaru dari laga-laga yang Anda pilih.
-2. Gunakan nama match, league, dan kickoffWib yang PERSIS sama dengan daftar di atas, serta angka odds desimal yang realistis sesuai data bookmaker di atas.
-3. Kembalikan HANYA JSON object murni dengan struktur persis berikut:
+1. Analisis 5 pilar WAJIB merujuk langsung pada DATA RISET WEB TAVILY di atas dan angka odds asli. Jangan mengarang fakta yang tidak ada di riset.
+2. Gunakan nama match, league, dan kickoffWib yang PERSIS sama dengan daftar di atas.
+3. Selain "legs" utama (${desiredLegs} leg), sertakan juga "backupLegs" berisi 2–3 leg cadangan tervalidasi dari sisa laga di daftar di atas yang TIDAK duplikat dengan "legs" (jika sisa laga kurang dari 2, sesuaikan jumlahnya atau isi []).
+4. Kembalikan JSON object murni dengan struktur persis berikut:
 {
   "legs": [
     {
@@ -576,26 +849,26 @@ Aturan wajib:
       "odds": 1.85,
       "confidence": 80,
       "analysis": {
-        "xgForm": "Ringkasan xG & performa kandang-tandang...",
-        "squadInjury": "Kabar cedera, skorsing & rotasi terbaru...",
-        "tactics": "Benturan taktik kedua tim...",
-        "matchContext": "Urgensi / konteks pertandingan...",
-        "valueOdds": "Kalkulasi implied probability vs odds pasar real..."
+        "xgForm": "...",
+        "squadInjury": "...",
+        "tactics": "...",
+        "matchContext": "...",
+        "valueOdds": "..."
       }
     }
-  ]
+  ],
+  "backupLegs": []
 }`;
 
-  const { response, groundingUsed } = await generateWithOptionalGrounding(ai, {
+  const { text } = await generateStrictJson(ai, {
     contents: prompt,
     config: {
-      systemInstruction: FIVE_PILLAR_SYSTEM_PROMPT,
-      tools: [{ googleSearch: {} }],
-      temperature: 0.3,
+      systemInstruction: STRICT_GROUNDING_SYSTEM_PROMPT,
+      temperature: 0.25,
     },
   });
 
-  const parsed = parseAIJson(response.text);
+  const parsed = parseAIJson(text);
   const rawLegs = Array.isArray(parsed)
     ? parsed
     : Array.isArray(parsed?.legs)
@@ -606,11 +879,10 @@ Aturan wajib:
     throw new Error('AI tidak mengembalikan kombinasi leg dari jadwal tersedia.');
   }
 
-  // Sinkronkan metadata liga/kickoffWib dengan jadwal real The Odds API dan kumpulkan cadangan
   const selectedIds = new Set();
   const selectedMatchNames = new Set();
 
-  const normalizedLegs = rawLegs.slice(0, desiredLegs).map((rawLeg, idx) => {
+  const mapAndTrackLeg = (rawLeg, idx, prefix) => {
     const matchedEvent = matches.find(
       (ev) =>
         ev.id === rawLeg.id ||
@@ -628,16 +900,34 @@ Aturan wajib:
       {
         ...rawLeg,
         id: matchedEvent
-          ? `auto-${matchedEvent.id}-${idx}`
-          : `auto-${Date.now()}-${idx}`,
+          ? `${prefix}-${matchedEvent.id}-${idx}`
+          : `${prefix}-${Date.now()}-${idx}`,
         matchId: matchedEvent?.id || rawLeg.id,
         league: matchedEvent?.league || rawLeg.league,
         match: matchedEvent?.match || rawLeg.match,
         kickoffWib: matchedEvent?.kickoffWib || rawLeg.kickoffWib,
       },
-      idx
+      idx,
+      research.items
     );
-  });
+  };
+
+  const normalizedLegs = rawLegs
+    .slice(0, desiredLegs)
+    .map((rawLeg, idx) => mapAndTrackLeg(rawLeg, idx, 'auto'));
+
+  const rawBackups = Array.isArray(parsed?.backupLegs) ? parsed.backupLegs : [];
+  const backupLegs = rawBackups
+    .filter((b) => {
+      const mName = String(b?.match || '').toLowerCase();
+      return (
+        mName &&
+        !selectedIds.has(b?.id) &&
+        !selectedMatchNames.has(mName)
+      );
+    })
+    .slice(0, 3)
+    .map((b, idx) => mapAndTrackLeg(b, idx, 'backup'));
 
   const availableMatches = matches
     .filter(
@@ -648,19 +938,17 @@ Aturan wajib:
     .map((ev) => ({
       id: ev.id,
       league: ev.league,
+      dateWib: ev.dateWib,
       kickoffWib: ev.kickoffWib,
       match: ev.match,
       bookmaker: ev.bookmaker,
       odds: ev.odds,
     }));
 
-  const groundingQueries =
-    response.candidates?.[0]?.groundingMetadata?.webSearchQueries || [];
-
   return {
     legs: normalizedLegs,
+    backupLegs,
     availableMatches,
-    groundingUsed,
-    groundingQueries,
+    researchCount: research.items.length,
   };
 }

@@ -53,7 +53,7 @@ app.post('/api/extract-odds', async (req, res) => {
   }
 });
 
-// 3. Analisis 5 Pilar & Susun Parlay dari data manual via Gemini + Google Search Grounding
+// 3. Analisis 5 Pilar & Susun Parlay dari data manual via Tavily Search + Gemini
 app.post('/api/analyze-manual', async (req, res) => {
   try {
     const {
@@ -81,12 +81,12 @@ app.post('/api/analyze-manual', async (req, res) => {
     return res.status(status).json({
       error:
         error.message ||
-        'Gagal menganalisis pertandingan dengan Gemini Search Grounding.',
+        'Gagal menganalisis pertandingan dengan Tavily Search & Gemini.',
     });
   }
 });
 
-// 4. Swap/Reroll 1 leg dengan opsi lebih sehat via Gemini + Google Search Grounding
+// 4. Swap/Reroll 1 leg via Tavily Search + Gemini
 app.post('/api/swap-leg', async (req, res) => {
   try {
     const {
@@ -183,10 +183,10 @@ app.post('/api/generate-auto', async (req, res) => {
 
     return res.json({
       legs: aiResult.legs,
+      backupLegs: aiResult.backupLegs,
       availableMatches: aiResult.availableMatches,
       remainingQuota: oddsData.remainingQuota,
-      groundingUsed: aiResult.groundingUsed,
-      groundingQueries: aiResult.groundingQueries,
+      researchCount: aiResult.researchCount,
     });
   } catch (error) {
     console.error('[/api/generate-auto] Error:', error);

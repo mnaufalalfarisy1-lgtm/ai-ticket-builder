@@ -66,6 +66,7 @@ export default function App() {
   const [emptyScheduleDates, setEmptyScheduleDates] = useState([]);
   const [autoError, setAutoError] = useState(null);
   const [autoAvailableMatches, setAutoAvailableMatches] = useState([]);
+  const [backupLegs, setBackupLegs] = useState([]);
   const [remainingQuota, setRemainingQuota] = useState(null);
 
   // State Mode Manual
@@ -155,6 +156,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(autoConfig.riskProfile);
+      setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches(result.availableMatches || []);
       setEmptyScheduleDates([]);
       if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
@@ -162,9 +164,7 @@ export default function App() {
       }
 
       showToast(
-        result.groundingUsed === false
-          ? `${result.legs.length} leg real disusun (analisis fallback tanpa Search Grounding)`
-          : `${result.legs.length} leg parlay real berhasil disusun dari The Odds API`
+        `${result.legs.length} leg parlay disusun (${result.backupLegs?.length || 0} cadangan siap swap instan)`
       );
     } catch (error) {
       if (error?.data?.remainingQuota !== undefined && error?.data?.remainingQuota !== null) {
@@ -222,11 +222,10 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
+      setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches([]);
       showToast(
-        result.groundingUsed === false
-          ? `${result.legs.length} leg dianalisis AI (mode fallback tanpa Google Search karena kuota grounding 429)`
-          : `${result.legs.length} leg berhasil dianalisis AI + Search & dikirim ke Bet Slip`
+        `${result.legs.length} leg berhasil dianalisis via Tavily & dikirim ke Bet Slip`
       );
     } catch (error) {
       const msg =
@@ -267,19 +266,39 @@ export default function App() {
     );
   };
 
-  // Swap/Reroll Leg -> POST /api/swap-leg (prioritaskan availableMatches real dari Mode Auto)
+  // Swap/Reroll Leg: pakai backupLegs instan dulu, lalu fallback ke POST /api/swap-leg
   const handleSwapLeg = async (legId) => {
     const target = slipLegs.find((l) => l.id === legId);
     if (!target) return;
 
+    const activeMatchNames = new Set(
+      slipLegs.map((l) => l.match?.toLowerCase())
+    );
+
+    const instantBackup = backupLegs.find(
+      (b) =>
+        b?.match &&
+        b.match.toLowerCase() !== target.match?.toLowerCase() &&
+        !activeMatchNames.has(b.match.toLowerCase())
+    );
+
+    if (instantBackup) {
+      setSlipLegs((prev) =>
+        prev.map((l) => (l.id === legId ? instantBackup : l))
+      );
+      setBackupLegs((prev) => prev.filter((b) => b.id !== instantBackup.id));
+      setAutoAvailableMatches((prev) =>
+        prev.filter(
+          (m) => m.match.toLowerCase() !== instantBackup.match.toLowerCase()
+        )
+      );
+      showToast(`Leg ditukar instan (cadangan): ${instantBackup.match}`);
+      return;
+    }
+
     setSwappingLegId(legId);
 
     try {
-      const activeMatchNames = new Set(
-        slipLegs.map((l) => l.match?.toLowerCase())
-      );
-
-      // Gabungkan cadangan Mode Auto + previewMatches real (bila ada) yang belum masuk slip
       const poolSource =
         autoAvailableMatches.length > 0 ? autoAvailableMatches : previewMatches;
 
@@ -291,6 +310,7 @@ export default function App() {
         rejectedLeg: {
           id: target.id,
           league: target.league,
+          dateWib: autoConfig.matchDate,
           kickoffWib: target.kickoffWib,
           match: target.match,
           market: target.market || target.selection,
@@ -312,18 +332,13 @@ export default function App() {
         prev.map((l) => (l.id === legId ? replacementLeg : l))
       );
 
-      // Keluarkan pertandingan yang baru dipakai dari pool cadangan agar swap berikutnya tidak duplikat
       setAutoAvailableMatches((prev) =>
         prev.filter(
           (m) => m.match.toLowerCase() !== replacementLeg.match.toLowerCase()
         )
       );
 
-      showToast(
-        replacementLeg.groundingUsed === false
-          ? `Leg diganti ke ${replacementLeg.match} (mode fallback AI)`
-          : `Leg diganti ke ${replacementLeg.match}`
-      );
+      showToast(`Leg diganti ke ${replacementLeg.match}`);
     } catch (error) {
       showToast(
         error?.message || 'Gagal menukar leg via server AI.',
@@ -340,6 +355,7 @@ export default function App() {
 
   const handleResetSlip = () => {
     setSlipLegs([]);
+    setBackupLegs([]);
     setAutoAvailableMatches([]);
     showToast('Bet Slip direset — siap susun tiket baru');
   };
@@ -532,11 +548,9 @@ export default function App() {
                 stake={stake}
                 swappingLegId={swappingLegId}
                 loadingMessage={
-                  isGeneratingAuto
-                    ? 'Mengambil odds real The Odds API & menyusun analisis 5 pilar...'
-                    : isBuildingManual
-                      ? 'AI sedang mencari data xG & kabar cedera terbaru...'
-                      : ''
+                  isGeneratingAuto || isBuildingManual
+                    ? 'Meriset cedera, lineup & statistik xG terbaru via web...'
+                    : ''
                 }
                 onChangeStake={setStake}
                 onUpdateLegOdds={handleUpdateLegOdds}

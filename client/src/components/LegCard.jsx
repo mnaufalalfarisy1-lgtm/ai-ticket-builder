@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, Loader2, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 
 const PILLAR_ITEMS = [
   { key: 'xgForm', label: 'xG & Form' },
@@ -65,7 +65,7 @@ export default function LegCard({
             type="button"
             onClick={() => onSwapLeg(leg.id)}
             disabled={isSwapping}
-            title="Swap / Reroll dengan leg pengganti via AI Search"
+            title="Swap / Reroll dengan leg cadangan"
             aria-label={`Ganti leg ${leg.match}`}
             className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#D4FF00]/60 hover:text-[#D4FF00] disabled:cursor-wait disabled:border-[#D4FF00]/50 disabled:text-[#D4FF00]"
           >
@@ -168,6 +168,30 @@ export default function LegCard({
                 </span>
               </div>
             ))}
+
+            {Array.isArray(leg.sources) && leg.sources.length > 0 && (
+              <div className="border-t border-white/[0.06] pt-2">
+                <div className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  Sumber Riset Web
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {leg.sources.slice(0, 2).map((src, sIdx) => (
+                    <a
+                      key={src.url || sIdx}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-white/[0.08] bg-[#0A0C0B] px-2 py-0.5 text-[10px] text-zinc-400 transition hover:border-[#D4FF00]/50 hover:text-[#D4FF00]"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate max-w-[180px]">
+                        {src.title || 'Referensi'}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -666,7 +666,7 @@ export default function AutoModePanel({
       >
         <span className="font-display text-lg font-black uppercase tracking-wide sm:text-xl">
           {isGenerating
-            ? 'MENGAMBIL ODDS REAL & ANALISIS AI...'
+            ? 'MERISET CEDERA, LINEUP & XG VIA WEB...'
             : 'GENERATE AI PARLAY'}
         </span>
 
