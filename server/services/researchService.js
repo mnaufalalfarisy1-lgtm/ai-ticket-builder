@@ -1,12 +1,15 @@
 import { mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const RESEARCH_CACHE_DIR = path.resolve(__dirname, '../.cache/research');
+const RESEARCH_CACHE_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'ai-parlay-cache', 'research')
+  : path.resolve(__dirname, '../.cache/research');
 const RESEARCH_TTL_MS = 4 * 60 * 60 * 1000; // 4 jam (240 menit)
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search';
 

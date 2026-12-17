@@ -341,7 +341,7 @@ export default function ManualModePanel({
               Screenshot Odds Scanner
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Gambar otomatis dikompresi ringan (maks 1400px JPEG) lalu dibaca oleh Gemini Vision.
+              Gambar otomatis dikompresi ringan (maks 1200px JPEG) lalu dibaca oleh Gemini Vision.
             </p>
           </div>
 

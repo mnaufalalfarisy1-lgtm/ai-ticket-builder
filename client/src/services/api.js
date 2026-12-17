@@ -2,8 +2,8 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:5000'
 ).replace(/\/$/, '');
 
-const MAX_IMAGE_WIDTH = 1400;
-const JPEG_QUALITY = 0.85;
+const MAX_IMAGE_WIDTH = 1200;
+const JPEG_QUALITY = 0.8;
 
 /**
  * Mengubah File/Blob atau data-URL gambar menjadi Base64 JPEG ringan
@@ -94,6 +94,14 @@ async function requestJson(endpoint, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 413) {
+      const sizeErr = new Error(
+        'Ukuran total screenshot melebihi batas payload 4.5MB. Kurangi jumlah gambar sekali kirim.'
+      );
+      sizeErr.status = 413;
+      throw sizeErr;
+    }
+
     if (!payload && [502, 503, 504].includes(response.status)) {
       const wakeErr = new Error(
         'Server sedang bangun (~30-50 detik), coba klik ulang sebentar lagi.'

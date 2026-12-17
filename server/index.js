@@ -252,6 +252,10 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`AI Parlay Backend listening on http://0.0.0.0:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`AI Parlay Backend listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+export default app;

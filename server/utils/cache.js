@@ -1,12 +1,15 @@
 import { mkdirSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const CACHE_DIR = path.resolve(__dirname, '../.cache');
+export const CACHE_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'ai-parlay-cache')
+  : path.resolve(__dirname, '../.cache');
 export const DEFAULT_TTL_MS = 60 * 60 * 1000; // 60 menit
 
 function ensureCacheDir() {
