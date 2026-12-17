@@ -50,7 +50,6 @@ export async function compressImageToBase64(screenshotItem) {
       throw new Error('Browser tidak mendukung Canvas 2D untuk kompresi gambar.');
     }
 
-    // Beri latar belakang gelap agar gambar transparan/SVG tetap terbaca rapi saat JPEG
     ctx.fillStyle = '#0A0C0B';
     ctx.fillRect(0, 0, targetWidth, targetHeight);
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
@@ -99,7 +98,10 @@ async function requestJson(endpoint, options = {}) {
       payload?.error ||
       payload?.message ||
       `Request gagal dengan status HTTP ${response.status}.`;
-    throw new Error(serverMsg);
+    const err = new Error(serverMsg);
+    err.status = response.status;
+    err.data = payload;
+    throw err;
   }
 
   return payload;
@@ -168,4 +170,48 @@ export async function swapLegWithBackend({
   }
 
   return leg;
+}
+
+export async function previewAutoMatches({ date, leagues = [] }) {
+  const data = await requestJson('/api/auto/preview-matches', {
+    method: 'POST',
+    body: JSON.stringify({
+      date,
+      leagues,
+    }),
+  });
+
+  return {
+    matches: Array.isArray(data?.matches) ? data.matches : [],
+    totalMatches: Number(data?.totalMatches) || 0,
+    availableDates: Array.isArray(data?.availableDates)
+      ? data.availableDates
+      : [],
+    remainingQuota: data?.remainingQuota ?? null,
+  };
+}
+
+export async function generateAutoTicket({
+  date,
+  leagues = [],
+  riskProfile = 'balanced',
+  targetLegs = 5,
+  preferredMarkets = [],
+}) {
+  const data = await requestJson('/api/generate-auto', {
+    method: 'POST',
+    body: JSON.stringify({
+      date,
+      leagues,
+      riskProfile,
+      targetLegs,
+      preferredMarkets,
+    }),
+  });
+
+  if (!data || !Array.isArray(data.legs)) {
+    throw new Error('Format respons /api/generate-auto tidak valid.');
+  }
+
+  return data;
 }

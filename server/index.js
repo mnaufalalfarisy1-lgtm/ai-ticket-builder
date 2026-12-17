@@ -4,8 +4,10 @@ import cors from 'cors';
 import {
   analyzeManualParlay,
   extractOddsFromInput,
+  generateAutoParlayWithAI,
   swapSingleLeg,
 } from './services/geminiService.js';
+import { getMatchesByDateAndLeagues } from './services/oddsService.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -113,6 +115,86 @@ app.post('/api/swap-leg', async (req, res) => {
     const status = error.statusCode || 500;
     return res.status(status).json({
       error: error.message || 'Gagal mencari leg pengganti dari Gemini AI.',
+    });
+  }
+});
+
+// 5. Mode Auto: Preview jadwal & odds real per tanggal WIB (via 60m local cache)
+app.post('/api/auto/preview-matches', async (req, res) => {
+  try {
+    const { date, leagues = [] } = req.body || {};
+
+    if (!Array.isArray(leagues) || leagues.length === 0) {
+      return res.status(400).json({
+        error: 'Pilih minimal 1 liga terlebih dahulu.',
+      });
+    }
+
+    const result = await getMatchesByDateAndLeagues({ date, leagues });
+    return res.json({
+      matches: result.matches,
+      totalMatches: result.totalMatches,
+      availableDates: result.availableDates,
+      remainingQuota: result.remainingQuota,
+    });
+  } catch (error) {
+    console.error('[/api/auto/preview-matches] Error:', error);
+    const status = error.statusCode || 500;
+    return res.status(status).json({
+      error: error.message || 'Gagal memeriksa jadwal dari The Odds API.',
+    });
+  }
+});
+
+// 6. Mode Auto: Generate tiket AI dari jadwal & odds real The Odds API
+app.post('/api/generate-auto', async (req, res) => {
+  try {
+    const {
+      date,
+      leagues = [],
+      riskProfile = 'balanced',
+      targetLegs = 5,
+      preferredMarkets = [],
+    } = req.body || {};
+
+    if (!Array.isArray(leagues) || leagues.length === 0) {
+      return res.status(400).json({
+        error: 'Pilih minimal 1 liga terlebih dahulu.',
+      });
+    }
+
+    const oddsData = await getMatchesByDateAndLeagues({ date, leagues });
+
+    if (oddsData.matches.length === 0) {
+      return res.status(404).json({
+        error: `Tidak ditemukan jadwal pertandingan pada ${oddsData.date} WIB untuk liga yang dipilih.`,
+        availableDates: oddsData.availableDates,
+        remainingQuota: oddsData.remainingQuota,
+      });
+    }
+
+    const aiResult = await generateAutoParlayWithAI({
+      date: oddsData.date,
+      matches: oddsData.matches,
+      riskProfile,
+      targetLegs,
+      preferredMarkets,
+    });
+
+    return res.json({
+      legs: aiResult.legs,
+      availableMatches: aiResult.availableMatches,
+      remainingQuota: oddsData.remainingQuota,
+      groundingUsed: aiResult.groundingUsed,
+      groundingQueries: aiResult.groundingQueries,
+    });
+  } catch (error) {
+    console.error('[/api/generate-auto] Error:', error);
+    const status = error.statusCode || 500;
+    return res.status(status).json({
+      error:
+        error.message ||
+        'Gagal menyusun tiket parlay otomatis dengan The Odds API & Gemini.',
     });
   }
 });

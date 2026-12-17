@@ -514,3 +514,153 @@ Tugas Anda:
     groundingUsed,
   };
 }
+
+/**
+ * 4. Pilih & analisis kombinasi parlay Mode Auto dari jadwal & odds real The Odds API.
+ */
+export async function generateAutoParlayWithAI({
+  date,
+  matches = [],
+  riskProfile = 'balanced',
+  targetLegs = 5,
+  preferredMarkets = [],
+}) {
+  const ai = getAIClient();
+
+  const desiredLegs = Math.max(
+    1,
+    Math.min(matches.length, Number(targetLegs) || 5)
+  );
+
+  const profileLabel =
+    riskProfile === 'safe'
+      ? 'Safe Value (target total odds 5x–15x, prioritaskan probabilitas tinggi & varians rendah)'
+      : riskProfile === 'longshot'
+        ? 'Longshot (target total odds 80x++, agresif mengejar value odds tinggi / underdog / over tinggi)'
+        : 'Balanced (target total odds 20x–50x, keseimbangan Expected Value +EV & varians sehat)';
+
+  const marketInstruction =
+    Array.isArray(preferredMarkets) && preferredMarkets.length > 0
+      ? `Prioritaskan tipe market berikut: ${preferredMarkets.join(', ')}. (Gunakan angka odds real h2h/totals yang tersedia atau nilai derived Double Chance / AH 0.0 bila diminta).`
+      : 'Bebas memilih market paling +EV (prioritaskan market h2h / 1X2 atau totals Over/Under 2.5 yang memiliki harga real di daftar laga).';
+
+  const compactMatches = matches.slice(0, 32).map((m) => ({
+    id: m.id,
+    league: m.league,
+    kickoffWib: m.kickoffWib,
+    match: m.match,
+    bookmaker: m.bookmaker,
+    odds: m.odds,
+  }));
+
+  const prompt = `Tanggal pertandingan (WIB): ${date}
+Profil Risiko: ${profileLabel}
+Jumlah Leg yang Diminta: ${desiredLegs} leg (pilih TEPAT ${desiredLegs} pertandingan berbeda dari daftar di bawah; JANGAN mengarang pertandingan di luar daftar!).
+Preferensi Market: ${marketInstruction}
+
+Daftar jadwal & odds pasar real dari The Odds API:
+${JSON.stringify(compactMatches, null, 2)}
+
+Aturan wajib:
+1. Gunakan Google Search (bila tersedia) untuk memverifikasi kabar cedera, prediksi lineup, rotasi, dan statistik xG terbaru dari laga-laga yang Anda pilih.
+2. Gunakan nama match, league, dan kickoffWib yang PERSIS sama dengan daftar di atas, serta angka odds desimal yang realistis sesuai data bookmaker di atas.
+3. Kembalikan HANYA JSON object murni dengan struktur persis berikut:
+{
+  "legs": [
+    {
+      "id": "id-laga-dari-daftar",
+      "league": "Nama Liga",
+      "match": "Home Team vs Away Team",
+      "kickoffWib": "22:00 WIB",
+      "market": "Pilihan Market Tegas",
+      "odds": 1.85,
+      "confidence": 80,
+      "analysis": {
+        "xgForm": "Ringkasan xG & performa kandang-tandang...",
+        "squadInjury": "Kabar cedera, skorsing & rotasi terbaru...",
+        "tactics": "Benturan taktik kedua tim...",
+        "matchContext": "Urgensi / konteks pertandingan...",
+        "valueOdds": "Kalkulasi implied probability vs odds pasar real..."
+      }
+    }
+  ]
+}`;
+
+  const { response, groundingUsed } = await generateWithOptionalGrounding(ai, {
+    contents: prompt,
+    config: {
+      systemInstruction: FIVE_PILLAR_SYSTEM_PROMPT,
+      tools: [{ googleSearch: {} }],
+      temperature: 0.3,
+    },
+  });
+
+  const parsed = parseAIJson(response.text);
+  const rawLegs = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.legs)
+      ? parsed.legs
+      : [];
+
+  if (rawLegs.length === 0) {
+    throw new Error('AI tidak mengembalikan kombinasi leg dari jadwal tersedia.');
+  }
+
+  // Sinkronkan metadata liga/kickoffWib dengan jadwal real The Odds API dan kumpulkan cadangan
+  const selectedIds = new Set();
+  const selectedMatchNames = new Set();
+
+  const normalizedLegs = rawLegs.slice(0, desiredLegs).map((rawLeg, idx) => {
+    const matchedEvent = matches.find(
+      (ev) =>
+        ev.id === rawLeg.id ||
+        ev.match.toLowerCase() === String(rawLeg.match || '').toLowerCase()
+    );
+
+    if (matchedEvent) {
+      selectedIds.add(matchedEvent.id);
+      selectedMatchNames.add(matchedEvent.match.toLowerCase());
+    } else if (rawLeg.match) {
+      selectedMatchNames.add(String(rawLeg.match).toLowerCase());
+    }
+
+    return normalizeAnalyzedLeg(
+      {
+        ...rawLeg,
+        id: matchedEvent
+          ? `auto-${matchedEvent.id}-${idx}`
+          : `auto-${Date.now()}-${idx}`,
+        matchId: matchedEvent?.id || rawLeg.id,
+        league: matchedEvent?.league || rawLeg.league,
+        match: matchedEvent?.match || rawLeg.match,
+        kickoffWib: matchedEvent?.kickoffWib || rawLeg.kickoffWib,
+      },
+      idx
+    );
+  });
+
+  const availableMatches = matches
+    .filter(
+      (ev) =>
+        !selectedIds.has(ev.id) &&
+        !selectedMatchNames.has(ev.match.toLowerCase())
+    )
+    .map((ev) => ({
+      id: ev.id,
+      league: ev.league,
+      kickoffWib: ev.kickoffWib,
+      match: ev.match,
+      bookmaker: ev.bookmaker,
+      odds: ev.odds,
+    }));
+
+  const groundingQueries =
+    response.candidates?.[0]?.groundingMetadata?.webSearchQueries || [];
+
+  return {
+    legs: normalizedLegs,
+    availableMatches,
+    groundingUsed,
+    groundingQueries,
+  };
+}

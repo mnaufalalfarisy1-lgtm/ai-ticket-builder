@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -10,13 +10,13 @@ import Header from './components/Header';
 import AutoModePanel from './components/AutoModePanel';
 import ManualModePanel from './components/ManualModePanel';
 import BetSlip from './components/BetSlip';
+import { LEAGUES, RISK_PROFILES } from './data/mockData';
 import {
-  generateAutoParlayTicket,
-  LEAGUES,
-  MATCH_POOL,
-  RISK_PROFILES,
-} from './data/mockData';
-import { analyzeManualWithBackend, swapLegWithBackend } from './services/api';
+  analyzeManualWithBackend,
+  generateAutoTicket,
+  previewAutoMatches,
+  swapLegWithBackend,
+} from './services/api';
 
 function getTodayDateString() {
   const now = new Date();
@@ -35,6 +35,13 @@ function formatRupiahPlain(amount) {
   }).format(Math.round(amount));
 }
 
+function mapLeagueIdsToNames(leagueIds) {
+  return leagueIds.map((id) => {
+    const found = LEAGUES.find((l) => l.id === id);
+    return found ? found.name : id;
+  });
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('auto');
 
@@ -47,24 +54,26 @@ export default function App() {
     preferredMarkets: [],
   });
 
-  const [slipLegs, setSlipLegs] = useState(() => {
-    const initial = generateAutoParlayTicket({
-      selectedLeagues: ['premier-league', 'la-liga', 'serie-a'],
-      riskProfile: 'balanced',
-      legCount: 5,
-      preferredMarkets: [],
-      seedOffset: 0,
-    });
-    return initial.legs;
-  });
-
+  const [slipLegs, setSlipLegs] = useState([]);
   const [slipRiskProfile, setSlipRiskProfile] = useState('balanced');
   const [stake, setStake] = useState(20000);
+
+  // State Mode Auto Real (The Odds API + Gemini)
+  const [isPreviewingAuto, setIsPreviewingAuto] = useState(false);
   const [isGeneratingAuto, setIsGeneratingAuto] = useState(false);
+  const [previewMatches, setPreviewMatches] = useState([]);
+  const [hasCheckedPreview, setHasCheckedPreview] = useState(false);
+  const [emptyScheduleDates, setEmptyScheduleDates] = useState([]);
+  const [autoError, setAutoError] = useState(null);
+  const [autoAvailableMatches, setAutoAvailableMatches] = useState([]);
+  const [remainingQuota, setRemainingQuota] = useState(null);
+
+  // State Mode Manual
   const [isBuildingManual, setIsBuildingManual] = useState(false);
   const [manualBuildError, setManualBuildError] = useState('');
+
+  // State Swap & Toast
   const [swappingLegId, setSwappingLegId] = useState(null);
-  const [generationCount, setGenerationCount] = useState(1);
   const [toast, setToast] = useState(null);
 
   const toastTimerRef = useRef(null);
@@ -74,42 +83,132 @@ export default function App() {
     setToast({ id: Date.now(), message, tone });
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 3200);
+    }, 3400);
   };
 
-  const availableMatchesCount = useMemo(() => {
-    return MATCH_POOL.filter(
-      (m) =>
-        autoConfig.selectedLeagues.length === 0 ||
-        autoConfig.selectedLeagues.includes(m.leagueId)
-    ).length;
-  }, [autoConfig.selectedLeagues]);
+  // Mengubah konfigurasi lokal TIDAK memanggil API secara otomatis (hemat kuota)
+  const handleAutoConfigChange = (nextConfig) => {
+    const dateChanged = nextConfig.matchDate !== autoConfig.matchDate;
+    const leaguesChanged =
+      JSON.stringify(nextConfig.selectedLeagues) !==
+      JSON.stringify(autoConfig.selectedLeagues);
 
-  // Mode Auto tetap memakai data dummy (Tahap 3 baru dihubungkan ke API eksternal)
-  const handleGenerateAuto = () => {
+    setAutoConfig(nextConfig);
+
+    if (dateChanged || leaguesChanged) {
+      setPreviewMatches([]);
+      setHasCheckedPreview(false);
+      setEmptyScheduleDates([]);
+      setAutoError(null);
+    }
+  };
+
+  const handlePreviewSchedule = async () => {
+    setAutoError(null);
+    setIsPreviewingAuto(true);
+
+    try {
+      const result = await previewAutoMatches({
+        date: autoConfig.matchDate,
+        leagues: mapLeagueIdsToNames(autoConfig.selectedLeagues),
+      });
+
+      setPreviewMatches(result.matches);
+      setHasCheckedPreview(true);
+      setEmptyScheduleDates(result.availableDates || []);
+      if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
+        setRemainingQuota(result.remainingQuota);
+      }
+
+      if (result.matches.length > 0) {
+        showToast(
+          `Ditemukan ${result.matches.length} pertandingan pada ${autoConfig.matchDate} WIB`
+        );
+      } else {
+        setAutoError({
+          isNoMatch: true,
+          message: `Tidak ada jadwal pada ${autoConfig.matchDate} WIB untuk liga yang dipilih.`,
+        });
+      }
+    } catch (error) {
+      const msg =
+        error?.message || 'Gagal memeriksa jadwal dari The Odds API.';
+      setAutoError({ isNoMatch: false, message: msg });
+      showToast(msg, 'error');
+    } finally {
+      setIsPreviewingAuto(false);
+    }
+  };
+
+  const handleGenerateAuto = async () => {
+    setAutoError(null);
     setIsGeneratingAuto(true);
-    const nextSeed = generationCount;
 
-    setTimeout(() => {
-      const result = generateAutoParlayTicket({
-        selectedLeagues: autoConfig.selectedLeagues,
+    try {
+      const result = await generateAutoTicket({
+        date: autoConfig.matchDate,
+        leagues: mapLeagueIdsToNames(autoConfig.selectedLeagues),
         riskProfile: autoConfig.riskProfile,
-        legCount: autoConfig.legCount,
+        targetLegs: autoConfig.legCount,
         preferredMarkets: autoConfig.preferredMarkets,
-        seedOffset: nextSeed,
       });
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(autoConfig.riskProfile);
-      setGenerationCount((c) => c + 1);
-      setIsGeneratingAuto(false);
+      setAutoAvailableMatches(result.availableMatches || []);
+      setEmptyScheduleDates([]);
+      if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
+        setRemainingQuota(result.remainingQuota);
+      }
+
       showToast(
-        `Tiket ${result.profile.label} (${result.legs.length} leg) disusun dari Mode Auto (DEMO)`
+        result.groundingUsed === false
+          ? `${result.legs.length} leg real disusun (analisis fallback tanpa Search Grounding)`
+          : `${result.legs.length} leg parlay real berhasil disusun dari The Odds API`
       );
-    }, 950);
+    } catch (error) {
+      if (error?.data?.remainingQuota !== undefined && error?.data?.remainingQuota !== null) {
+        setRemainingQuota(error.data.remainingQuota);
+      }
+
+      if (error?.status === 404) {
+        const dates = Array.isArray(error?.data?.availableDates)
+          ? error.data.availableDates
+          : [];
+        setEmptyScheduleDates(dates);
+        setPreviewMatches([]);
+        setHasCheckedPreview(false);
+        setAutoError({
+          isNoMatch: true,
+          message:
+            error.message ||
+            `Tidak ada jadwal pada ${autoConfig.matchDate} WIB untuk liga terpilih.`,
+        });
+      } else {
+        const msg =
+          error?.message ||
+          'Gagal menyusun tiket otomatis via backend Express.';
+        setAutoError({ isNoMatch: false, message: msg });
+        showToast(msg, 'error');
+      }
+    } finally {
+      setIsGeneratingAuto(false);
+    }
   };
 
-  // Mode Manual -> POST /api/analyze-manual (Gemini + Google Search Grounding)
+  const handleSelectSuggestedDate = (suggestedDate) => {
+    setAutoConfig((prev) => ({
+      ...prev,
+      matchDate: suggestedDate,
+    }));
+    setPreviewMatches([]);
+    setHasCheckedPreview(false);
+    setEmptyScheduleDates([]);
+    setAutoError(null);
+    showToast(`Tanggal diubah ke ${suggestedDate} WIB — klik Generate atau Cek Jadwal`);
+  };
+
+  // Mode Manual -> POST /api/analyze-manual
   const handleBuildManualParlay = async ({ rows, riskProfile }) => {
     setManualBuildError('');
     setIsBuildingManual(true);
@@ -123,6 +222,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
+      setAutoAvailableMatches([]);
       showToast(
         result.groundingUsed === false
           ? `${result.legs.length} leg dianalisis AI (mode fallback tanpa Google Search karena kuota grounding 429)`
@@ -167,7 +267,7 @@ export default function App() {
     );
   };
 
-  // Swap/Reroll Leg -> POST /api/swap-leg (hanya 1 leg dengan loading lokal)
+  // Swap/Reroll Leg -> POST /api/swap-leg (prioritaskan availableMatches real dari Mode Auto)
   const handleSwapLeg = async (legId) => {
     const target = slipLegs.find((l) => l.id === legId);
     if (!target) return;
@@ -175,16 +275,17 @@ export default function App() {
     setSwappingLegId(legId);
 
     try {
-      const activeMatchesSet = new Set(
+      const activeMatchNames = new Set(
         slipLegs.map((l) => l.match?.toLowerCase())
       );
-      const availableMatches = MATCH_POOL.filter(
-        (m) => !activeMatchesSet.has(m.match.toLowerCase())
-      ).map((m) => ({
-        league: m.league,
-        kickoffWib: m.kickoffWib,
-        match: m.match,
-      }));
+
+      // Gabungkan cadangan Mode Auto + previewMatches real (bila ada) yang belum masuk slip
+      const poolSource =
+        autoAvailableMatches.length > 0 ? autoAvailableMatches : previewMatches;
+
+      const availableMatches = poolSource.filter(
+        (m) => m?.match && !activeMatchNames.has(m.match.toLowerCase())
+      );
 
       const replacementLeg = await swapLegWithBackend({
         rejectedLeg: {
@@ -210,6 +311,14 @@ export default function App() {
       setSlipLegs((prev) =>
         prev.map((l) => (l.id === legId ? replacementLeg : l))
       );
+
+      // Keluarkan pertandingan yang baru dipakai dari pool cadangan agar swap berikutnya tidak duplikat
+      setAutoAvailableMatches((prev) =>
+        prev.filter(
+          (m) => m.match.toLowerCase() !== replacementLeg.match.toLowerCase()
+        )
+      );
+
       showToast(
         replacementLeg.groundingUsed === false
           ? `Leg diganti ke ${replacementLeg.match} (mode fallback AI)`
@@ -231,6 +340,7 @@ export default function App() {
 
   const handleResetSlip = () => {
     setSlipLegs([]);
+    setAutoAvailableMatches([]);
     showToast('Bet Slip direset — siap susun tiket baru');
   };
 
@@ -285,6 +395,13 @@ export default function App() {
         }, 1)
       : 0;
 
+  const livePoolCount =
+    previewMatches.length > 0
+      ? previewMatches.length
+      : autoAvailableMatches.length > 0
+        ? autoAvailableMatches.length + slipLegs.length
+        : 0;
+
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#0A0C0B] text-white">
       {/* Ambient Radial Glow #1: Sudut Kiri Atas */}
@@ -305,7 +422,7 @@ export default function App() {
         <Header
           selectedLeaguesCount={autoConfig.selectedLeagues.length}
           totalLeaguesCount={LEAGUES.length}
-          totalPoolCount={MATCH_POOL.length}
+          totalPoolCount={livePoolCount}
           activeLegsCount={slipLegs.length}
           onResetNewTicket={handleResetSlip}
         />
@@ -345,15 +462,6 @@ export default function App() {
                       Mode Auto{' '}
                       <span className="hidden sm:inline">(Tanggal & Liga)</span>
                     </span>
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
-                        activeTab === 'auto'
-                          ? 'bg-[#0A0C0B] text-[#D4FF00]'
-                          : 'border border-[#FF5A1F]/40 bg-[#FF5A1F]/15 text-[#FF5A1F]'
-                      }`}
-                    >
-                      DEMO
-                    </span>
                   </button>
 
                   <button
@@ -382,10 +490,21 @@ export default function App() {
               {activeTab === 'auto' ? (
                 <AutoModePanel
                   config={autoConfig}
-                  onChangeConfig={setAutoConfig}
+                  onChangeConfig={handleAutoConfigChange}
+                  onPreviewSchedule={handlePreviewSchedule}
                   onGenerate={handleGenerateAuto}
+                  isPreviewing={isPreviewingAuto}
                   isGenerating={isGeneratingAuto}
-                  availableMatchesCount={availableMatchesCount}
+                  previewMatches={previewMatches}
+                  hasCheckedPreview={hasCheckedPreview}
+                  emptyScheduleDates={emptyScheduleDates}
+                  autoError={autoError}
+                  remainingQuota={remainingQuota}
+                  onSelectSuggestedDate={handleSelectSuggestedDate}
+                  onClearNotice={() => {
+                    setAutoError(null);
+                    setEmptyScheduleDates([]);
+                  }}
                 />
               ) : (
                 <ManualModePanel
@@ -413,9 +532,11 @@ export default function App() {
                 stake={stake}
                 swappingLegId={swappingLegId}
                 loadingMessage={
-                  isBuildingManual
-                    ? 'AI sedang mencari data xG & kabar cedera terbaru...'
-                    : ''
+                  isGeneratingAuto
+                    ? 'Mengambil odds real The Odds API & menyusun analisis 5 pilar...'
+                    : isBuildingManual
+                      ? 'AI sedang mencari data xG & kabar cedera terbaru...'
+                      : ''
                 }
                 onChangeStake={setStake}
                 onUpdateLegOdds={handleUpdateLegOdds}

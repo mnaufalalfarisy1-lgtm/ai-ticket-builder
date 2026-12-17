@@ -13,3 +13,6 @@ build/
 # Logs & sistem
 *.log
 .DS_Store
+
+# Local API Cache
+server/.cache/

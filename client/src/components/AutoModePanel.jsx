@@ -1,12 +1,16 @@
 import {
+  AlertCircle,
   ArrowRight,
   Calendar,
+  CalendarSearch,
   Check,
   Clock,
+  Database,
   Layers,
   Loader2,
   Shield,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react';
 import { LEAGUES, MARKET_OPTIONS, RISK_PROFILES } from '../data/mockData';
@@ -58,12 +62,31 @@ function getNextWeekendDateString() {
   return `${year}-${month}-${d}`;
 }
 
+function formatDatePillLabel(isoDate) {
+  const parsed = new Date(`${isoDate}T00:00:00+07:00`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'Asia/Jakarta',
+  }).format(parsed);
+}
+
 export default function AutoModePanel({
   config,
   onChangeConfig,
+  onPreviewSchedule,
   onGenerate,
+  isPreviewing,
   isGenerating,
-  availableMatchesCount,
+  previewMatches,
+  hasCheckedPreview,
+  emptyScheduleDates,
+  autoError,
+  remainingQuota,
+  onSelectSuggestedDate,
+  onClearNotice,
 }) {
   const {
     matchDate,
@@ -134,9 +157,25 @@ export default function AutoModePanel({
   };
 
   const legNumbers = [3, 4, 5, 6, 7, 8, 9, 10];
+  const hasEmptyNotice =
+    Array.isArray(emptyScheduleDates) && emptyScheduleDates.length >= 0 && autoError?.isNoMatch;
 
   return (
     <div className="space-y-4">
+      {/* Subtle Remaining Quota & Live Schedule Indicator */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+          REAL SCHEDULE & ODDS • CACHE 60 MENIT AKTIF
+        </span>
+        {remainingQuota !== null && remainingQuota !== undefined && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#131614] px-2.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-zinc-300">
+            <Database className="h-3 w-3 text-[#D4FF00]" />
+            Odds API Quota:{' '}
+            <strong className="text-[#D4FF00]">{remainingQuota}</strong> req
+          </span>
+        )}
+      </div>
+
       {/* 1. Tanggal Pertandingan (WIB) */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -202,9 +241,9 @@ export default function AutoModePanel({
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
               <span className="font-mono font-semibold tabular-nums text-[#D4FF00]">
-                {availableMatchesCount}
+                {selectedLeagues.length}
               </span>{' '}
-              pertandingan aktif tersedia sesuai filter.
+              liga dipilih • API hanya dipanggil saat klik Cek Jadwal / Generate.
             </p>
           </div>
 
@@ -215,7 +254,7 @@ export default function AutoModePanel({
                 onClick={handleSelectAllLeagues}
                 className="rounded-full border border-white/10 bg-[#181C19] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300 transition hover:border-[#D4FF00]/50 hover:text-[#D4FF00]"
               >
-                All 6
+                All {LEAGUES.length}
               </button>
             )}
             <div className="inline-flex rounded-full border border-white/10 bg-[#0A0C0B] p-1">
@@ -280,6 +319,167 @@ export default function AutoModePanel({
             );
           })}
         </div>
+
+        {/* Tombol Sekunder: Cek Jadwal Tersedia (Hemat Kuota) */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3.5">
+          <span className="text-[11px] text-zinc-400">
+            Ingin intip laga & odds pasar real sebelum generate tiket?
+          </span>
+          <button
+            type="button"
+            onClick={onPreviewSchedule}
+            disabled={isPreviewing || isGenerating}
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#181C19] px-4 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-100 transition hover:border-[#D4FF00]/70 hover:text-[#D4FF00] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isPreviewing ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4FF00]" />
+                <span>Mengecek Jadwal...</span>
+              </>
+            ) : (
+              <>
+                <CalendarSearch className="h-3.5 w-3.5 text-[#D4FF00]" />
+                <span>Cek Jadwal Tersedia</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Alert Minimalis Jika Tanggal Kosong + Quick-Click Pills availableDates */}
+        {(hasEmptyNotice || (hasCheckedPreview && previewMatches.length === 0)) && (
+          <div
+            role="alert"
+            className="mt-3.5 rounded-xl border border-[#FF5A1F]/40 bg-[#FF5A1F]/10 p-3.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 text-xs text-zinc-100">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF5A1F]" />
+                <div>
+                  <p className="font-semibold text-[#FF5A1F]">
+                    {autoError?.message ||
+                      `Tidak ada pertandingan pada ${matchDate} WIB untuk liga yang dipilih.`}
+                  </p>
+                  {emptyScheduleDates?.length > 0 ? (
+                    <p className="mt-1 text-[11px] text-zinc-300">
+                      Pilih cepat tanggal terdekat yang memiliki jadwal resmi:
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-zinc-300">
+                      Belum ada jadwal mendatang yang terindeks pada liga terpilih. Coba pilih liga lain.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {onClearNotice && (
+                <button
+                  type="button"
+                  onClick={onClearNotice}
+                  aria-label="Tutup peringatan jadwal"
+                  className="rounded p-0.5 text-zinc-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {emptyScheduleDates?.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5 pl-6">
+                {emptyScheduleDates.map((availDate) => (
+                  <button
+                    key={availDate}
+                    type="button"
+                    onClick={() => onSelectSuggestedDate(availDate)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#D4FF00]/50 bg-[#0A0C0B] px-3 py-1 font-mono text-[11px] font-semibold text-[#D4FF00] transition hover:bg-[#D4FF00] hover:text-[#0A0C0B]"
+                  >
+                    <span>{formatDatePillLabel(availDate)}</span>
+                    <span className="opacity-70">({availDate})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Error API Umum (Selain Empty Schedule) */}
+        {autoError && !autoError.isNoMatch && (
+          <div
+            role="alert"
+            className="mt-3.5 flex items-start justify-between gap-2 rounded-xl border border-[#FF5A1F]/40 bg-[#FF5A1F]/10 px-3.5 py-2.5 text-xs text-[#FF5A1F]"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{autoError.message}</span>
+            </div>
+            {onClearNotice && (
+              <button
+                type="button"
+                onClick={onClearNotice}
+                aria-label="Tutup pesan error"
+                className="rounded p-0.5 text-[#FF5A1F]/80 hover:text-[#FF5A1F]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Preview Jadwal & Odds Real Hasil Cek Jadwal */}
+        {hasCheckedPreview && previewMatches.length > 0 && (
+          <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-[#0A0C0B] p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
+                Jadwal Ditemukan • {matchDate} WIB ({previewMatches.length} Laga)
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">
+                1X2 & O/U
+              </span>
+            </div>
+            <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+              {previewMatches.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#181C19] px-2.5 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+                      <span className="font-display text-[11px] font-bold uppercase text-zinc-300">
+                        {m.league}
+                      </span>
+                      <span>•</span>
+                      <span className="tabular-nums text-[#D4FF00]">
+                        {m.kickoffWib}
+                      </span>
+                      {m.bookmaker && (
+                        <>
+                          <span>•</span>
+                          <span className="text-zinc-500">{m.bookmaker}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="truncate font-semibold text-white">
+                      {m.match}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                    {m.odds?.h2h && (
+                      <span className="rounded border border-white/10 bg-[#0A0C0B] px-2 py-1 text-zinc-200">
+                        1:{m.odds.h2h.home ?? '-'} X:{m.odds.h2h.draw ?? '-'} 2:
+                        {m.odds.h2h.away ?? '-'}
+                      </span>
+                    )}
+                    {m.odds?.totals && (
+                      <span className="rounded border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2 py-1 text-[#D4FF00]">
+                        O{m.odds.totals.point}:{m.odds.totals.over ?? '-'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. Kartu Profil Risiko (Athletic Stat Card 01 / 02 / 03) */}
@@ -465,7 +665,9 @@ export default function AutoModePanel({
         className="group flex w-full items-center justify-between rounded-full bg-[#D4FF00] py-2.5 pl-6 pr-2.5 text-[#0A0C0B] transition hover:bg-[#e1ff4d] active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-75"
       >
         <span className="font-display text-lg font-black uppercase tracking-wide sm:text-xl">
-          {isGenerating ? 'ANALYZING FIXTURES & ODDS...' : 'GENERATE AI PARLAY'}
+          {isGenerating
+            ? 'MENGAMBIL ODDS REAL & ANALISIS AI...'
+            : 'GENERATE AI PARLAY'}
         </span>
 
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0A0C0B] text-[#D4FF00] transition-transform group-hover:translate-x-0.5">

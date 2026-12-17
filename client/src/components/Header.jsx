@@ -104,7 +104,7 @@ export default function Header({
                 </span>
               </div>
               <div className="font-mono text-[10px] tabular-nums text-[#D4FF00]">
-                {totalPoolCount} LAGA
+                {totalPoolCount > 0 ? `${totalPoolCount} LAGA` : 'THE ODDS API'}
               </div>
             </div>
 

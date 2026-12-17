@@ -5,6 +5,8 @@ export const LEAGUES = [
   { id: 'bundesliga', name: 'Bundesliga', code: 'BUN', country: 'Jerman' },
   { id: 'champions-league', name: 'Champions League', code: 'UCL', country: 'Eropa' },
   { id: 'eredivisie', name: 'Eredivisie', code: 'ERE', country: 'Belanda' },
+  { id: 'ligue-1', name: 'Ligue 1', code: 'L1', country: 'Prancis' },
+  { id: 'europa-league', name: 'Europa League', code: 'UEL', country: 'Eropa' },
 ];
 
 export const RISK_PROFILES = [
