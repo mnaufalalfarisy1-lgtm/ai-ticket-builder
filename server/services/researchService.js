@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,10 +54,14 @@ function getResearchCachePath(matchName, dateWib) {
   return path.join(RESEARCH_CACHE_DIR, `${slug}_${safeDate}.json`);
 }
 
-async function readResearchCache(matchName, dateWib) {
-  const filePath = getResearchCachePath(matchName, dateWib);
+function ensureResearchCacheDir() {
+  mkdirSync(RESEARCH_CACHE_DIR, { recursive: true });
+}
 
+async function readResearchCache(matchName, dateWib) {
   try {
+    ensureResearchCacheDir();
+    const filePath = getResearchCachePath(matchName, dateWib);
     const raw = await readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw);
 
@@ -80,23 +85,30 @@ async function readResearchCache(matchName, dateWib) {
 }
 
 async function writeResearchCache(matchName, dateWib, data) {
-  await mkdir(RESEARCH_CACHE_DIR, { recursive: true });
-  const filePath = getResearchCachePath(matchName, dateWib);
-  await writeFile(
-    filePath,
-    JSON.stringify(
-      {
-        match: matchName,
-        dateWib,
-        fetchedAt: Date.now(),
-        expiresAt: Date.now() + RESEARCH_TTL_MS,
-        data,
-      },
-      null,
-      2
-    ),
-    'utf8'
-  );
+  try {
+    ensureResearchCacheDir();
+    const filePath = getResearchCachePath(matchName, dateWib);
+    await writeFile(
+      filePath,
+      JSON.stringify(
+        {
+          match: matchName,
+          dateWib,
+          fetchedAt: Date.now(),
+          expiresAt: Date.now() + RESEARCH_TTL_MS,
+          data,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  } catch (err) {
+    console.warn(
+      `[Research Cache Warning] Gagal menulis cache riset "${matchName}":`,
+      err?.message || err
+    );
+  }
 }
 
 function buildResearchQuery(matchObj) {

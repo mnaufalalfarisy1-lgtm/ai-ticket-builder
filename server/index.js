@@ -12,7 +12,37 @@ import { getMatchesByDateAndLeagues } from './services/oddsService.js';
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+const rawFrontendUrl = process.env.FRONTEND_URL?.trim();
+const allowedOrigins = rawFrontendUrl
+  ? Array.from(
+      new Set([
+        'http://localhost:5173',
+        ...rawFrontendUrl
+          .split(',')
+          .map((u) => u.trim().replace(/\/+$/, ''))
+          .filter(Boolean),
+      ])
+    )
+  : null;
+
+app.use(
+  cors(
+    allowedOrigins
+      ? {
+          origin(origin, callback) {
+            if (!origin) return callback(null, true);
+            const normalizedOrigin = origin.replace(/\/+$/, '');
+            if (allowedOrigins.includes(normalizedOrigin)) {
+              return callback(null, true);
+            }
+            return callback(
+              new Error(`CORS: Origin ${origin} tidak diizinkan.`)
+            );
+          },
+        }
+      : undefined
+  )
+);
 app.use(express.json({ limit: '20mb' }));
 
 // 1. Health check endpoint
@@ -211,12 +241,17 @@ app.use((err, _req, res, _next) => {
       error: 'Format JSON request tidak valid.',
     });
   }
+  if (typeof err?.message === 'string' && err.message.startsWith('CORS:')) {
+    return res.status(403).json({
+      error: err.message,
+    });
+  }
   console.error('[Server Error]:', err);
   return res.status(500).json({
     error: err?.message || 'Terjadi kesalahan internal pada server.',
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`AI Parlay Backend listening on http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`AI Parlay Backend listening on http://0.0.0.0:${PORT}`);
 });

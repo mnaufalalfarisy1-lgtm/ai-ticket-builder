@@ -8,8 +8,12 @@ export default function Header({
   totalLeaguesCount,
   totalPoolCount,
   activeLegsCount,
+  serverStatus = 'waking',
+  onWakeServer,
   onResetNewTicket,
 }) {
+  const isServerReady = serverStatus === 'ready';
+
   return (
     <>
       {/* Top Navbar (Sticky) */}
@@ -33,16 +37,38 @@ export default function Header({
               </div>
             </div>
 
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#131614] px-2.5 py-1">
+            <button
+              type="button"
+              onClick={onWakeServer}
+              title={
+                isServerReady
+                  ? 'Backend engine aktif dan siap digunakan'
+                  : 'Membangunkan server Render (~30-50 detik)... Klik untuk cek ulang'
+              }
+              className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#131614] px-2.5 py-1 transition hover:border-white/25"
+            >
               <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                <span
+                  className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                    isServerReady ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    isServerReady
+                      ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                      : 'bg-amber-400 shadow-[0_0_8px_#fbbf24]'
+                  }`}
+                />
               </span>
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
-                <span className="hidden sm:inline">REAL FOOTBALL ENGINE</span>
-                <span className="sm:hidden">LIVE ENGINE</span>
+              <span
+                className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                  isServerReady ? 'text-emerald-300' : 'text-amber-300'
+                }`}
+              >
+                {isServerReady ? 'ENGINE READY' : 'WAKING SERVER...'}
               </span>
-            </div>
+            </button>
           </div>
 
           {/* Shortcut Reset / New Ticket */}

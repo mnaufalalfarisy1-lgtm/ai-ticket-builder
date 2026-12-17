@@ -1,9 +1,12 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "AI Parlay Builder Express Backend with Gemini 2.5 Flash",
+  "description": "AI Parlay Builder Express Backend with Gemini & Tavily",
   "main": "index.js",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js"

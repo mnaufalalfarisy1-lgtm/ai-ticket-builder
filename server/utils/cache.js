@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +8,10 @@ const __dirname = path.dirname(__filename);
 
 export const CACHE_DIR = path.resolve(__dirname, '../.cache');
 export const DEFAULT_TTL_MS = 60 * 60 * 1000; // 60 menit
+
+function ensureCacheDir() {
+  mkdirSync(CACHE_DIR, { recursive: true });
+}
 
 function sanitizeKey(key) {
   return String(key || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -18,12 +23,12 @@ function getCacheFilePath(key) {
 
 /**
  * Membaca cache JSON lokal jika masih valid (belum melewati TTL).
- * Mengembalikan { hit: boolean, data: any, remainingMinutes?: number }.
+ * Aman untuk filesystem ephemeral (mkdirSync + try/catch).
  */
 export async function readCache(key, ttlMs = DEFAULT_TTL_MS) {
-  const filePath = getCacheFilePath(key);
-
   try {
+    ensureCacheDir();
+    const filePath = getCacheFilePath(key);
     const raw = await readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw);
 
@@ -50,17 +55,25 @@ export async function readCache(key, ttlMs = DEFAULT_TTL_MS) {
 
 /**
  * Menulis payload hasil API ke file cache lokal di server/.cache/{key}.json.
+ * Dibungkus try/catch agar kegagalan I/O tidak membuat server crash.
  */
 export async function writeCache(key, payload) {
-  await mkdir(CACHE_DIR, { recursive: true });
-  const filePath = getCacheFilePath(key);
+  try {
+    ensureCacheDir();
+    const filePath = getCacheFilePath(key);
 
-  const record = {
-    key,
-    fetchedAt: Date.now(),
-    expiresAt: Date.now() + DEFAULT_TTL_MS,
-    payload,
-  };
+    const record = {
+      key,
+      fetchedAt: Date.now(),
+      expiresAt: Date.now() + DEFAULT_TTL_MS,
+      payload,
+    };
 
-  await writeFile(filePath, JSON.stringify(record, null, 2), 'utf8');
+    await writeFile(filePath, JSON.stringify(record, null, 2), 'utf8');
+  } catch (err) {
+    console.warn(
+      `[Cache Warning] Gagal menulis cache "${key}":`,
+      err?.message || err
+    );
+  }
 }

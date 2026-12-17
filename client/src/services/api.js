@@ -1,6 +1,6 @@
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:5000'
-).replace(/\/+$/, '');
+).replace(/\/$/, '');
 
 const MAX_IMAGE_WIDTH = 1400;
 const JPEG_QUALITY = 0.85;
@@ -82,7 +82,7 @@ async function requestJson(endpoint, options = {}) {
     });
   } catch {
     throw new Error(
-      `Tidak dapat terhubung ke server backend (${API_BASE_URL}). Pastikan Express server di folder server/ sedang berjalan.`
+      'Server sedang bangun (~30-50 detik), coba klik ulang sebentar lagi.'
     );
   }
 
@@ -94,6 +94,14 @@ async function requestJson(endpoint, options = {}) {
   }
 
   if (!response.ok) {
+    if (!payload && [502, 503, 504].includes(response.status)) {
+      const wakeErr = new Error(
+        'Server sedang bangun (~30-50 detik), coba klik ulang sebentar lagi.'
+      );
+      wakeErr.status = response.status;
+      throw wakeErr;
+    }
+
     const serverMsg =
       payload?.error ||
       payload?.message ||
@@ -107,8 +115,8 @@ async function requestJson(endpoint, options = {}) {
   return payload;
 }
 
-export async function checkBackendHealth() {
-  return requestJson('/api/health', { method: 'GET' });
+export async function checkBackendHealth(signal) {
+  return requestJson('/api/health', { method: 'GET', signal });
 }
 
 export async function extractOddsFromBackend({ screenshots = [], rawText = '' }) {

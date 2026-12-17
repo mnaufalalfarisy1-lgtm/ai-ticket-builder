@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -13,6 +13,7 @@ import BetSlip from './components/BetSlip';
 import { LEAGUES, RISK_PROFILES } from './data/mockData';
 import {
   analyzeManualWithBackend,
+  checkBackendHealth,
   generateAutoTicket,
   previewAutoMatches,
   swapLegWithBackend,
@@ -73,11 +74,48 @@ export default function App() {
   const [isBuildingManual, setIsBuildingManual] = useState(false);
   const [manualBuildError, setManualBuildError] = useState('');
 
-  // State Swap & Toast
+  // State Swap, Server Wakeup & Toast
   const [swappingLegId, setSwappingLegId] = useState(null);
+  const [serverStatus, setServerStatus] = useState('waking');
   const [toast, setToast] = useState(null);
 
   const toastTimerRef = useRef(null);
+  const wakeRetryTimerRef = useRef(null);
+
+  const wakeServerSilently = useCallback(() => {
+    if (wakeRetryTimerRef.current) {
+      clearTimeout(wakeRetryTimerRef.current);
+      wakeRetryTimerRef.current = null;
+    }
+
+    const attemptWake = async (attempt) => {
+      try {
+        const health = await checkBackendHealth();
+        if (health?.status === 'ok') {
+          setServerStatus('ready');
+          return;
+        }
+      } catch {
+        // Lanjutkan retry diam-diam saat server Render sedang bangun (cold-start)
+      }
+
+      setServerStatus('waking');
+      if (attempt < 10) {
+        wakeRetryTimerRef.current = setTimeout(() => {
+          attemptWake(attempt + 1);
+        }, 5000);
+      }
+    };
+
+    attemptWake(0);
+  }, []);
+
+  useEffect(() => {
+    wakeServerSilently();
+    return () => {
+      if (wakeRetryTimerRef.current) clearTimeout(wakeRetryTimerRef.current);
+    };
+  }, [wakeServerSilently]);
 
   const showToast = (message, tone = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -116,6 +154,7 @@ export default function App() {
 
       setPreviewMatches(result.matches);
       setHasCheckedPreview(true);
+      setServerStatus('ready');
       setEmptyScheduleDates(result.availableDates || []);
       if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
         setRemainingQuota(result.remainingQuota);
@@ -156,6 +195,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(autoConfig.riskProfile);
+      setServerStatus('ready');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches(result.availableMatches || []);
       setEmptyScheduleDates([]);
@@ -222,6 +262,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
+      setServerStatus('ready');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches([]);
       showToast(
@@ -331,6 +372,7 @@ export default function App() {
       setSlipLegs((prev) =>
         prev.map((l) => (l.id === legId ? replacementLeg : l))
       );
+      setServerStatus('ready');
 
       setAutoAvailableMatches((prev) =>
         prev.filter(
@@ -440,6 +482,8 @@ export default function App() {
           totalLeaguesCount={LEAGUES.length}
           totalPoolCount={livePoolCount}
           activeLegsCount={slipLegs.length}
+          serverStatus={serverStatus}
+          onWakeServer={wakeServerSilently}
           onResetNewTicket={handleResetSlip}
         />
 
