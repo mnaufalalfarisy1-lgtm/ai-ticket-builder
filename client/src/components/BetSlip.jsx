@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Layers, RotateCcw, Ticket } from 'lucide-react';
+import { ArrowRight, Copy, Layers, Loader2, RotateCcw, Ticket } from 'lucide-react';
 import { QUICK_STAKES, RISK_PROFILES } from '../data/mockData';
 import LegCard from './LegCard';
 
@@ -25,6 +25,8 @@ export default function BetSlip({
   legs,
   riskProfile,
   stake,
+  swappingLegId,
+  loadingMessage,
   onChangeStake,
   onUpdateLegOdds,
   onSwapLeg,
@@ -109,6 +111,12 @@ export default function BetSlip({
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {isLoading ? (
           <div className="space-y-2.5">
+            {loadingMessage && (
+              <div className="flex items-center gap-2 rounded-xl border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-3 py-2 text-xs font-medium text-[#D4FF00]">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>{loadingMessage}</span>
+              </div>
+            )}
             {[1, 2, 3, 4].map((skeleton) => (
               <div
                 key={skeleton}
@@ -156,6 +164,7 @@ export default function BetSlip({
               key={leg.id}
               leg={leg}
               index={idx}
+              isSwapping={swappingLegId === leg.id}
               onUpdateOdds={onUpdateLegOdds}
               onSwapLeg={onSwapLeg}
               onRemoveLeg={onRemoveLeg}

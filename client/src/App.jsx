@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   CheckCircle2,
   SlidersHorizontal,
@@ -10,13 +11,12 @@ import AutoModePanel from './components/AutoModePanel';
 import ManualModePanel from './components/ManualModePanel';
 import BetSlip from './components/BetSlip';
 import {
-  buildParlayFromManualRows,
-  findSwapReplacementLeg,
   generateAutoParlayTicket,
   LEAGUES,
   MATCH_POOL,
   RISK_PROFILES,
 } from './data/mockData';
+import { analyzeManualWithBackend, swapLegWithBackend } from './services/api';
 
 function getTodayDateString() {
   const now = new Date();
@@ -62,17 +62,19 @@ export default function App() {
   const [stake, setStake] = useState(20000);
   const [isGeneratingAuto, setIsGeneratingAuto] = useState(false);
   const [isBuildingManual, setIsBuildingManual] = useState(false);
+  const [manualBuildError, setManualBuildError] = useState('');
+  const [swappingLegId, setSwappingLegId] = useState(null);
   const [generationCount, setGenerationCount] = useState(1);
   const [toast, setToast] = useState(null);
 
   const toastTimerRef = useRef(null);
 
-  const showToast = (message) => {
+  const showToast = (message, tone = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ id: Date.now(), message });
+    setToast({ id: Date.now(), message, tone });
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 2600);
+    }, 3200);
   };
 
   const availableMatchesCount = useMemo(() => {
@@ -83,6 +85,7 @@ export default function App() {
     ).length;
   }, [autoConfig.selectedLeagues]);
 
+  // Mode Auto tetap memakai data dummy (Tahap 3 baru dihubungkan ke API eksternal)
   const handleGenerateAuto = () => {
     setIsGeneratingAuto(true);
     const nextSeed = generationCount;
@@ -101,23 +104,39 @@ export default function App() {
       setGenerationCount((c) => c + 1);
       setIsGeneratingAuto(false);
       showToast(
-        `Tiket ${result.profile.label} (${result.legs.length} leg) berhasil disusun`
+        `Tiket ${result.profile.label} (${result.legs.length} leg) disusun dari Mode Auto (DEMO)`
       );
     }, 950);
   };
 
-  const handleBuildManualParlay = ({ rows, riskProfile }) => {
+  // Mode Manual -> POST /api/analyze-manual (Gemini + Google Search Grounding)
+  const handleBuildManualParlay = async ({ rows, riskProfile }) => {
+    setManualBuildError('');
     setIsBuildingManual(true);
 
-    setTimeout(() => {
-      const manualLegs = buildParlayFromManualRows({ rows, riskProfile });
-      setSlipLegs(manualLegs);
+    try {
+      const result = await analyzeManualWithBackend({
+        matches: rows,
+        riskProfile,
+        targetLegs: rows.length,
+      });
+
+      setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
-      setIsBuildingManual(false);
       showToast(
-        `${manualLegs.length} leg dari Mode Manual dikirim ke Bet Slip`
+        result.groundingUsed === false
+          ? `${result.legs.length} leg dianalisis AI (mode fallback tanpa Google Search karena kuota grounding 429)`
+          : `${result.legs.length} leg berhasil dianalisis AI + Search & dikirim ke Bet Slip`
       );
-    }, 650);
+    } catch (error) {
+      const msg =
+        error?.message ||
+        'Gagal menganalisis pertandingan dengan backend Express.';
+      setManualBuildError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsBuildingManual(false);
+    }
   };
 
   const handleUpdateLegOdds = (legId, rawValue, finalize = false) => {
@@ -148,22 +167,62 @@ export default function App() {
     );
   };
 
-  const handleSwapLeg = (legId) => {
-    setSlipLegs((prev) => {
-      const target = prev.find((l) => l.id === legId);
-      if (!target) return prev;
+  // Swap/Reroll Leg -> POST /api/swap-leg (hanya 1 leg dengan loading lokal)
+  const handleSwapLeg = async (legId) => {
+    const target = slipLegs.find((l) => l.id === legId);
+    if (!target) return;
 
-      const replacement = findSwapReplacementLeg({
-        legToReplace: target,
-        activeLegs: prev,
+    setSwappingLegId(legId);
+
+    try {
+      const activeMatchesSet = new Set(
+        slipLegs.map((l) => l.match?.toLowerCase())
+      );
+      const availableMatches = MATCH_POOL.filter(
+        (m) => !activeMatchesSet.has(m.match.toLowerCase())
+      ).map((m) => ({
+        league: m.league,
+        kickoffWib: m.kickoffWib,
+        match: m.match,
+      }));
+
+      const replacementLeg = await swapLegWithBackend({
+        rejectedLeg: {
+          id: target.id,
+          league: target.league,
+          kickoffWib: target.kickoffWib,
+          match: target.match,
+          market: target.market || target.selection,
+          odds: Number(target.odds),
+          confidence: target.confidence,
+        },
+        currentLegs: slipLegs.map((l) => ({
+          id: l.id,
+          league: l.league,
+          match: l.match,
+          market: l.market || l.selection,
+          odds: Number(l.odds),
+        })),
+        availableMatches,
         riskProfile: slipRiskProfile,
-        selectedLeagues: autoConfig.selectedLeagues,
-        preferredMarkets: autoConfig.preferredMarkets,
       });
 
-      return prev.map((l) => (l.id === legId ? replacement : l));
-    });
-    showToast('Leg ditukar dengan opsi cadangan terbaik');
+      setSlipLegs((prev) =>
+        prev.map((l) => (l.id === legId ? replacementLeg : l))
+      );
+      showToast(
+        replacementLeg.groundingUsed === false
+          ? `Leg diganti ke ${replacementLeg.match} (mode fallback AI)`
+          : `Leg diganti ke ${replacementLeg.match}`
+      );
+    } catch (error) {
+      showToast(
+        error?.message || 'Gagal menukar leg via server AI.',
+        'error'
+      );
+    } finally {
+      setSwappingLegId(null);
+    }
   };
 
   const handleRemoveLeg = (legId) => {
@@ -192,7 +251,7 @@ export default function App() {
       '----------------------------------------',
       ...slipLegs.map(
         (leg, i) =>
-          `${i + 1}. [${leg.league} • ${leg.kickoffWib}] ${leg.match}\n   Market: ${leg.selection} @ ${Number(leg.odds).toFixed(2)} (Conf: ${leg.confidence}%)`
+          `${i + 1}. [${leg.league} • ${leg.kickoffWib}] ${leg.match}\n   Market: ${leg.market || leg.selection} @ ${Number(leg.odds).toFixed(2)} (Conf: ${leg.confidence}%)`
       ),
       '----------------------------------------',
       `Total Odds : ${totalOdds.toFixed(2)}x`,
@@ -286,6 +345,15 @@ export default function App() {
                       Mode Auto{' '}
                       <span className="hidden sm:inline">(Tanggal & Liga)</span>
                     </span>
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
+                        activeTab === 'auto'
+                          ? 'bg-[#0A0C0B] text-[#D4FF00]'
+                          : 'border border-[#FF5A1F]/40 bg-[#FF5A1F]/15 text-[#FF5A1F]'
+                      }`}
+                    >
+                      DEMO
+                    </span>
                   </button>
 
                   <button
@@ -324,6 +392,8 @@ export default function App() {
                   isActive={activeTab === 'manual'}
                   onBuildParlay={handleBuildManualParlay}
                   isBuildingParlay={isBuildingManual}
+                  buildError={manualBuildError}
+                  onClearBuildError={() => setManualBuildError('')}
                 />
               )}
             </div>
@@ -341,6 +411,12 @@ export default function App() {
                 legs={slipLegs}
                 riskProfile={slipRiskProfile}
                 stake={stake}
+                swappingLegId={swappingLegId}
+                loadingMessage={
+                  isBuildingManual
+                    ? 'AI sedang mencari data xG & kabar cedera terbaru...'
+                    : ''
+                }
                 onChangeStake={setStake}
                 onUpdateLegOdds={handleUpdateLegOdds}
                 onSwapLeg={handleSwapLeg}
@@ -392,9 +468,17 @@ export default function App() {
           key={toast.id}
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 right-4 z-40 flex items-center gap-2 rounded-full border border-[#D4FF00]/50 bg-[#131614] px-4 py-2.5 text-xs font-semibold text-white lg:bottom-6"
+          className={`fixed bottom-16 right-4 z-40 flex max-w-sm items-center gap-2 rounded-2xl border bg-[#131614] px-4 py-2.5 text-xs font-semibold lg:bottom-6 ${
+            toast.tone === 'error'
+              ? 'border-[#FF5A1F]/60 text-[#FF5A1F]'
+              : 'border-[#D4FF00]/50 text-white'
+          }`}
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D4FF00]" />
+          {toast.tone === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#FF5A1F]" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D4FF00]" />
+          )}
           <span>{toast.message}</span>
         </div>
       )}

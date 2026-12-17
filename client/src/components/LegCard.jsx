@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, RefreshCw, X } from 'lucide-react';
+import { ChevronDown, Loader2, RefreshCw, X } from 'lucide-react';
 
 const PILLAR_ITEMS = [
   { key: 'xgForm', label: 'xG & Form' },
@@ -9,24 +9,31 @@ const PILLAR_ITEMS = [
   { key: 'valueOdds', label: 'Value Odds' },
 ];
 
-export default function LegCard({ leg, index, onUpdateOdds, onSwapLeg, onRemoveLeg }) {
+export default function LegCard({
+  leg,
+  index,
+  isSwapping = false,
+  onUpdateOdds,
+  onSwapLeg,
+  onRemoveLeg,
+}) {
   const [expanded, setExpanded] = useState(false);
-  const [isSwapping, setIsSwapping] = useState(false);
 
   const displayOdds =
     leg.oddsInput !== undefined ? leg.oddsInput : Number(leg.odds).toFixed(2);
   const numericOdds = Number.parseFloat(displayOdds);
   const isOddsInvalid = !Number.isFinite(numericOdds) || numericOdds < 1.01;
   const isHighConfidence = (leg.confidence || 0) >= 75;
-
-  const handleSwapClick = () => {
-    setIsSwapping(true);
-    onSwapLeg(leg.id);
-    setTimeout(() => setIsSwapping(false), 320);
-  };
+  const marketDisplay = leg.market || leg.selection || '1X2';
 
   return (
-    <article className="rounded-xl border border-white/[0.08] bg-[#181C19] p-3.5 transition hover:border-white/20">
+    <article
+      className={`rounded-xl border p-3.5 transition ${
+        isSwapping
+          ? 'border-[#D4FF00]/50 bg-[#181C19]/90'
+          : 'border-white/[0.08] bg-[#181C19] hover:border-white/20'
+      }`}
+    >
       {/* Header Kecil: Index + Liga + Kickoff WIB + Confidence & Actions */}
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -56,29 +63,39 @@ export default function LegCard({ leg, index, onUpdateOdds, onSwapLeg, onRemoveL
 
           <button
             type="button"
-            onClick={handleSwapClick}
-            title="Swap / Reroll dengan leg cadangan"
+            onClick={() => onSwapLeg(leg.id)}
+            disabled={isSwapping}
+            title="Swap / Reroll dengan leg pengganti via AI Search"
             aria-label={`Ganti leg ${leg.match}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#D4FF00]/60 hover:text-[#D4FF00]"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#D4FF00]/60 hover:text-[#D4FF00] disabled:cursor-wait disabled:border-[#D4FF00]/50 disabled:text-[#D4FF00]"
           >
-            <RefreshCw
-              className={`h-3 w-3 transition-transform duration-300 ${
-                isSwapping ? 'rotate-180 text-[#D4FF00]' : ''
-              }`}
-            />
+            {isSwapping ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3 w-3" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => onRemoveLeg(leg.id)}
+            disabled={isSwapping}
             title="Hapus leg dari slip"
             aria-label={`Hapus leg ${leg.match}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#FF5A1F]/60 hover:bg-[#FF5A1F]/15 hover:text-[#FF5A1F]"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#FF5A1F]/60 hover:bg-[#FF5A1F]/15 hover:text-[#FF5A1F] disabled:opacity-40"
           >
             <X className="h-3 w-3" />
           </button>
         </div>
       </div>
+
+      {/* Status Swap Lokal di Kartu */}
+      {isSwapping && (
+        <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#D4FF00]">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span>AI mencari leg pengganti yang lebih sehat...</span>
+        </div>
+      )}
 
       {/* Thin Confidence Progress Bar (#D4FF00 >= 75%, #FF5A1F < 75%) */}
       <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-[#0A0C0B]">
@@ -98,7 +115,7 @@ export default function LegCard({ leg, index, onUpdateOdds, onSwapLeg, onRemoveL
       {/* Pilihan Market + Kotak Input Edit Odds Manual */}
       <div className="mt-2.5 flex items-center justify-between gap-2">
         <span className="inline-flex min-w-0 items-center truncate rounded-lg border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-1 text-xs font-semibold text-[#D4FF00]">
-          {leg.selection}
+          {marketDisplay}
         </span>
 
         <label
