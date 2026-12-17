@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Layers, Loader2, RotateCcw, Ticket } from 'lucide-react';
+import { ArrowRight, Copy, Layers, Loader2, RotateCcw, ShieldAlert, Ticket } from 'lucide-react';
 import { QUICK_STAKES, RISK_PROFILES } from '../data/mockData';
 import LegCard from './LegCard';
 
@@ -24,6 +24,7 @@ function getProfileBadgeStyle(profileId) {
 export default function BetSlip({
   legs,
   riskProfile,
+  riskManagement = '',
   stake,
   swappingLegId,
   loadingMessage,
@@ -108,7 +109,7 @@ export default function BetSlip({
       </div>
 
       {/* Body: Daftar Kartu per Leg */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {isLoading ? (
           <div className="space-y-2.5">
             {loadingMessage && (
@@ -252,6 +253,19 @@ export default function BetSlip({
             </div>
           </div>
         </div>
+
+        {/* Blok Ringkas Manajemen Risiko */}
+        {legs.length > 0 && riskManagement && (
+          <div className="mb-3 rounded-xl border border-white/[0.08] bg-[#181C19] px-3 py-2.5">
+            <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span>Manajemen Risiko</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-zinc-300">
+              {riskManagement}
+            </p>
+          </div>
+        )}
 
         {/* Tombol Copy Ringkasan Tiket & Reset */}
         <div className="flex items-center gap-2">

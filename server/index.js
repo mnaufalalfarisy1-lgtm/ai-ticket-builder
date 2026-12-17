@@ -233,6 +233,8 @@ app.post('/api/generate-auto', async (req, res) => {
 
     return res.json({
       legs: aiResult.legs,
+      totalOdds: aiResult.totalOdds,
+      riskManagement: aiResult.riskManagement,
       backupLegs: aiResult.backupLegs,
       availableMatches: aiResult.availableMatches,
       remainingQuota: oddsData.remainingQuota,

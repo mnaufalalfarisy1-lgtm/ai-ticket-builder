@@ -2,12 +2,43 @@ import { useState } from 'react';
 import { ChevronDown, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 
 const PILLAR_ITEMS = [
-  { key: 'xgForm', label: 'xG & Form' },
-  { key: 'squadInjury', label: 'Skuad / Cedera' },
-  { key: 'tactics', label: 'Taktik' },
-  { key: 'matchContext', label: 'Konteks Laga' },
-  { key: 'valueOdds', label: 'Value Odds' },
+  {
+    key: 'advancedMetrics',
+    fallbackKey: 'xgForm',
+    label: 'Metrik Lanjutan (xG & Home/Away)',
+  },
+  {
+    key: 'squadFitness',
+    fallbackKey: 'squadInjury',
+    label: 'Kondisi Skuad & Fisik',
+  },
+  {
+    key: 'tacticalMismatch',
+    fallbackKey: 'tactics',
+    label: 'Benturan Taktik',
+  },
+  {
+    key: 'matchContext',
+    fallbackKey: 'matchContext',
+    label: 'Konteks Laga',
+  },
+  {
+    key: 'valueCalculation',
+    fallbackKey: 'valueOdds',
+    label: 'Kalkulasi Value',
+  },
 ];
+
+function formatMarketPick(leg) {
+  const market = String(leg.market || '').trim();
+  const pick = String(leg.pick || '').trim();
+  if (market && pick) {
+    if (market.toLowerCase().includes(pick.toLowerCase())) return market;
+    if (pick.toLowerCase().includes(market.toLowerCase())) return pick;
+    return `${market} • ${pick}`;
+  }
+  return pick || market || leg.selection || '1X2';
+}
 
 function formatLegSchedule(leg) {
   const kickoff = String(leg.kickoffWib || 'TBA WIB').trim();
@@ -47,10 +78,24 @@ export default function LegCard({
     leg.oddsInput !== undefined ? leg.oddsInput : Number(leg.odds).toFixed(2);
   const numericOdds = Number.parseFloat(displayOdds);
   const isOddsInvalid = !Number.isFinite(numericOdds) || numericOdds < 1.01;
-  const isHighConfidence = (leg.confidence || 0) >= 75;
-  const marketDisplay = leg.market || leg.selection || '1X2';
+  const activeOdds = !isOddsInvalid ? numericOdds : Number(leg.odds) || 1.01;
+
+  const impliedProb = Number((100 / activeOdds).toFixed(1));
+  const aiProb = Number.isFinite(Number(leg.aiProbability))
+    ? Number(Number(leg.aiProbability).toFixed(1))
+    : Number.isFinite(Number(leg.confidence))
+      ? Number(Number(leg.confidence).toFixed(1))
+      : null;
+  const valueEdge =
+    aiProb !== null ? Number((aiProb - impliedProb).toFixed(1)) : null;
+  const hasPositiveEdge = valueEdge !== null && valueEdge > 0;
+
+  const confidenceValue = aiProb !== null ? Math.round(aiProb) : leg.confidence || 0;
+  const isHighConfidence = confidenceValue >= 75;
+  const marketDisplay = formatMarketPick(leg);
   const scheduleDisplay = formatLegSchedule(leg);
   const isLiveOdds = String(leg.oddsType || '').toUpperCase() === 'LIVE';
+  const pillarsData = leg.fivePillars || leg.analysis;
 
   return (
     <article
@@ -83,9 +128,9 @@ export default function LegCard({
                 ? 'bg-[#D4FF00]/15 text-[#D4FF00]'
                 : 'bg-[#FF5A1F]/15 text-[#FF5A1F]'
             }`}
-            title="AI Confidence Score"
+            title="AI Probability Score"
           >
-            {leg.confidence}%
+            {confidenceValue}%
           </span>
 
           <button
@@ -130,7 +175,7 @@ export default function LegCard({
           className={`h-full rounded-full transition-all duration-300 ${
             isHighConfidence ? 'bg-[#D4FF00]' : 'bg-[#FF5A1F]'
           }`}
-          style={{ width: `${Math.min(100, Math.max(8, leg.confidence || 0))}%` }}
+          style={{ width: `${Math.min(100, Math.max(8, confidenceValue))}%` }}
         />
       </div>
 
@@ -186,6 +231,65 @@ export default function LegCard({
         </div>
       </div>
 
+      {/* Perbandingan Probabilitas: Bandar vs AI + Value Edge Badge */}
+      {aiProb !== null && valueEdge !== null && (
+        <div className="mt-2.5 rounded-lg border border-white/[0.07] bg-[#0A0C0B]/80 px-2.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="font-mono text-[10px] tabular-nums text-zinc-400">
+              <span>Bandar </span>
+              <span className="font-semibold text-zinc-200">
+                {impliedProb.toFixed(1)}%
+              </span>
+              <span className="mx-1 text-zinc-600">vs</span>
+              <span>AI </span>
+              <span
+                className={`font-bold ${
+                  hasPositiveEdge ? 'text-[#D4FF00]' : 'text-amber-300'
+                }`}
+              >
+                {aiProb.toFixed(1)}%
+              </span>
+            </div>
+
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
+                hasPositiveEdge
+                  ? 'border-[#D4FF00]/40 bg-[#D4FF00]/15 text-[#D4FF00]'
+                  : 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+              }`}
+              title={
+                hasPositiveEdge
+                  ? 'AI menilai peluang lebih tinggi dari implied probability bandar'
+                  : 'Peringatan: Value edge tidak positif pada odds saat ini'
+              }
+            >
+              {valueEdge > 0 ? `+${valueEdge.toFixed(1)}% Edge` : `${valueEdge.toFixed(1)}% Edge`}
+            </span>
+          </div>
+
+          <div className="mt-1.5 relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+            <div
+              className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
+                hasPositiveEdge ? 'bg-[#D4FF00]' : 'bg-amber-400'
+              }`}
+              style={{ width: `${Math.min(100, Math.max(4, aiProb))}%` }}
+            />
+            <div
+              className="absolute inset-y-0 w-0.5 bg-white/90"
+              style={{ left: `${Math.min(98, Math.max(2, impliedProb))}%` }}
+              title={`Implied Bandar ${impliedProb.toFixed(1)}%`}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Argumen Taruhan Langsung (Maks 3 kalimat) */}
+      {leg.argument && (
+        <p className="mt-2.5 rounded-lg border border-white/[0.06] bg-[#131614]/70 px-2.5 py-2 text-[11.5px] leading-relaxed text-zinc-200">
+          {leg.argument}
+        </p>
+      )}
+
       {/* Accordion: Bedah Analisis 5 Pilar */}
       <div className="mt-3 border-t border-white/[0.08] pt-2">
         <button
@@ -202,18 +306,20 @@ export default function LegCard({
           />
         </button>
 
-        {expanded && leg.analysis && (
+        {expanded && pillarsData && (
           <div className="mt-2.5 space-y-2 rounded-xl border border-white/[0.08] bg-[#131614] p-2.5">
-            {PILLAR_ITEMS.map((item) => (
-              <div key={item.key} className="text-[11px] leading-relaxed">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
-                  {item.label}:{' '}
-                </span>
-                <span className="text-zinc-300">
-                  {leg.analysis[item.key] || '-'}
-                </span>
-              </div>
-            ))}
+            {PILLAR_ITEMS.map((item) => {
+              const pillarText =
+                pillarsData[item.key] || leg.analysis?.[item.fallbackKey] || '-';
+              return (
+                <div key={item.key} className="text-[11px] leading-relaxed">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
+                    {item.label}:{' '}
+                  </span>
+                  <span className="text-zinc-300">{pillarText}</span>
+                </div>
+              );
+            })}
 
             {Array.isArray(leg.sources) && leg.sources.length > 0 && (
               <div className="border-t border-white/[0.06] pt-2">

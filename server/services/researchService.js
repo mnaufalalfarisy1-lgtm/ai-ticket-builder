@@ -148,8 +148,8 @@ function buildResearchQuery(matchObj, includeCorners = false) {
 
   let query =
     homeTeam && awayTeam
-      ? `${homeTeam} vs ${awayTeam} ${monthYear} injury news predicted lineup form xG BTTS preview`
-      : `${rawMatch} ${monthYear} injury news lineup form xG BTTS preview`;
+      ? `${homeTeam} vs ${awayTeam} ${monthYear} injury news key players lineup home away form xG BTTS preview`
+      : `${rawMatch} ${monthYear} injury news key players lineup home away form xG BTTS preview`;
 
   if (includeCorners) {
     query = `${query} corners average stats`;

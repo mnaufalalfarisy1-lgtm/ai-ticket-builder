@@ -65,6 +65,7 @@ export default function App() {
 
   const [slipLegs, setSlipLegs] = useState([]);
   const [slipRiskProfile, setSlipRiskProfile] = useState('balanced');
+  const [riskManagement, setRiskManagement] = useState('');
   const [stake, setStake] = useState(20000);
 
   // State Mode Auto Real (The Odds API + Tavily + Gemini)
@@ -171,6 +172,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(autoConfig.riskProfile);
+      setRiskManagement(result.riskManagement || '');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches(result.availableMatches || []);
       setEmptyScheduleDates([]);
@@ -245,6 +247,7 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
+      setRiskManagement(result.riskManagement || '');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches([]);
       showToast(
@@ -380,6 +383,7 @@ export default function App() {
 
   const handleResetSlip = () => {
     setSlipLegs([]);
+    setRiskManagement('');
     setBackupLegs([]);
     setAutoAvailableMatches([]);
     showToast('Bet Slip direset — siap susun tiket baru');
@@ -402,12 +406,24 @@ export default function App() {
       '----------------------------------------',
       ...slipLegs.map((leg, i) => {
         const tag = leg.oddsType ? ` [${leg.oddsType}]` : '';
-        return `${i + 1}. [${leg.league} • ${formatLegScheduleLine(leg)}] ${leg.match}\n   Market: ${leg.market || leg.selection} @ ${Number(leg.odds).toFixed(2)}${tag} (Conf: ${leg.confidence}%)`;
+        const marketPick =
+          leg.market &&
+          leg.pick &&
+          !leg.market.toLowerCase().includes(leg.pick.toLowerCase())
+            ? `${leg.market} • ${leg.pick}`
+            : leg.pick || leg.market || leg.selection;
+        const probScore = Number.isFinite(Number(leg.aiProbability))
+          ? `${Number(leg.aiProbability).toFixed(1)}%`
+          : `${leg.confidence}%`;
+        return `${i + 1}. [${leg.league} • ${formatLegScheduleLine(leg)}] ${leg.match}\n   Market: ${marketPick} @ ${Number(leg.odds).toFixed(2)}${tag} (AI: ${probScore})`;
       }),
       '----------------------------------------',
       `Total Odds : ${totalOdds.toFixed(2)}x`,
       `Modal/Stake: ${formatRupiahPlain(stake)}`,
       `Est. Payout: ${formatRupiahPlain(payout)}`,
+      ...(riskManagement
+        ? ['----------------------------------------', `Manajemen Risiko: ${riskManagement}`]
+        : []),
     ];
 
     const summaryText = lines.join('\n');
@@ -570,6 +586,7 @@ export default function App() {
               <BetSlip
                 legs={slipLegs}
                 riskProfile={slipRiskProfile}
+                riskManagement={riskManagement}
                 stake={stake}
                 swappingLegId={swappingLegId}
                 loadingMessage={
