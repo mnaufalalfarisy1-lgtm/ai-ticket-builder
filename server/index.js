@@ -124,6 +124,10 @@ app.post('/api/swap-leg', async (req, res) => {
       currentLegs = [],
       availableMatches = [],
       riskProfile = 'balanced',
+      dates,
+      date,
+      selectedMarkets,
+      includeCorners = false,
     } = req.body || {};
 
     if (!rejectedLeg || !rejectedLeg.match) {
@@ -132,11 +136,17 @@ app.post('/api/swap-leg', async (req, res) => {
       });
     }
 
+    const effectiveDates =
+      Array.isArray(dates) && dates.length > 0 ? dates : date ? [date] : [];
+
     const replacementLeg = await swapSingleLeg({
       rejectedLeg,
       currentLegs,
       availableMatches,
       riskProfile,
+      dates: effectiveDates,
+      selectedMarkets,
+      includeCorners: Boolean(includeCorners),
     });
 
     return res.json(replacementLeg);
@@ -149,10 +159,10 @@ app.post('/api/swap-leg', async (req, res) => {
   }
 });
 
-// 5. Mode Auto: Preview jadwal & odds real per tanggal WIB (via 60m local cache)
-app.post('/api/auto/preview-matches', async (req, res) => {
+// 5. Mode Auto: Preview jadwal & odds real per multi-tanggal WIB (POST /api/matches & alias /api/auto/preview-matches)
+async function handlePreviewMatches(req, res) {
   try {
-    const { date, leagues = [] } = req.body || {};
+    const { dates, date, leagues = [] } = req.body || {};
 
     if (!Array.isArray(leagues) || leagues.length === 0) {
       return res.status(400).json({
@@ -160,31 +170,38 @@ app.post('/api/auto/preview-matches', async (req, res) => {
       });
     }
 
-    const result = await getMatchesByDateAndLeagues({ date, leagues });
+    const result = await getMatchesByDateAndLeagues({ dates, date, leagues });
     return res.json({
       matches: result.matches,
       totalMatches: result.totalMatches,
+      dates: result.dates,
       availableDates: result.availableDates,
       remainingQuota: result.remainingQuota,
     });
   } catch (error) {
-    console.error('[/api/auto/preview-matches] Error:', error);
+    console.error('[/api/matches] Error:', error);
     const status = error.statusCode || 500;
     return res.status(status).json({
       error: error.message || 'Gagal memeriksa jadwal dari The Odds API.',
     });
   }
-});
+}
 
-// 6. Mode Auto: Generate tiket AI dari jadwal & odds real The Odds API
+app.post('/api/matches', handlePreviewMatches);
+app.post('/api/auto/preview-matches', handlePreviewMatches);
+
+// 6. Mode Auto: Generate tiket AI dari jadwal & odds real The Odds API (multi-date + expanded markets)
 app.post('/api/generate-auto', async (req, res) => {
   try {
     const {
+      dates,
       date,
       leagues = [],
       riskProfile = 'balanced',
       targetLegs = 5,
-      preferredMarkets = [],
+      selectedMarkets,
+      preferredMarkets,
+      includeCorners = false,
     } = req.body || {};
 
     if (!Array.isArray(leagues) || leagues.length === 0) {
@@ -193,22 +210,25 @@ app.post('/api/generate-auto', async (req, res) => {
       });
     }
 
-    const oddsData = await getMatchesByDateAndLeagues({ date, leagues });
+    const oddsData = await getMatchesByDateAndLeagues({ dates, date, leagues });
 
     if (oddsData.matches.length === 0) {
       return res.status(404).json({
-        error: `Tidak ditemukan jadwal pertandingan pada ${oddsData.date} WIB untuk liga yang dipilih.`,
+        error: `Tidak ditemukan jadwal pertandingan pada tanggal ${oddsData.dates.join(', ')} WIB untuk liga yang dipilih.`,
         availableDates: oddsData.availableDates,
         remainingQuota: oddsData.remainingQuota,
       });
     }
 
     const aiResult = await generateAutoParlayWithAI({
+      dates: oddsData.dates,
       date: oddsData.date,
       matches: oddsData.matches,
       riskProfile,
       targetLegs,
+      selectedMarkets,
       preferredMarkets,
+      includeCorners: Boolean(includeCorners),
     });
 
     return res.json({

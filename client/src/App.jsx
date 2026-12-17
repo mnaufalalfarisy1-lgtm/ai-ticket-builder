@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -10,21 +10,21 @@ import Header from './components/Header';
 import AutoModePanel from './components/AutoModePanel';
 import ManualModePanel from './components/ManualModePanel';
 import BetSlip from './components/BetSlip';
-import { LEAGUES, RISK_PROFILES } from './data/mockData';
+import {
+  getNext7WibDates,
+  LEAGUES,
+  MARKET_OPTIONS,
+  RISK_PROFILES,
+} from './data/mockData';
 import {
   analyzeManualWithBackend,
-  checkBackendHealth,
   generateAutoTicket,
   previewAutoMatches,
   swapLegWithBackend,
 } from './services/api';
 
-function getTodayDateString() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+function getTodayWibDateString() {
+  return getNext7WibDates()[0]?.isoDate || '2026-12-18';
 }
 
 function formatRupiahPlain(amount) {
@@ -43,23 +43,31 @@ function mapLeagueIdsToNames(leagueIds) {
   });
 }
 
+function formatLegScheduleLine(leg) {
+  const kickoff = String(leg.kickoffWib || 'TBA WIB').trim();
+  if (kickoff.includes('•')) return kickoff;
+  if (leg.dateLabelWib) return `${leg.dateLabelWib} • ${kickoff}`;
+  return kickoff;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('auto');
 
-  const [autoConfig, setAutoConfig] = useState({
-    matchDate: getTodayDateString(),
+  const [autoConfig, setAutoConfig] = useState(() => ({
+    selectedDates: [getTodayWibDateString()],
     leagueMode: 'mix',
     selectedLeagues: ['premier-league', 'la-liga', 'serie-a'],
     riskProfile: 'balanced',
     legCount: 5,
-    preferredMarkets: [],
-  });
+    selectedMarkets: [...MARKET_OPTIONS],
+    includeCorners: false,
+  }));
 
   const [slipLegs, setSlipLegs] = useState([]);
   const [slipRiskProfile, setSlipRiskProfile] = useState('balanced');
   const [stake, setStake] = useState(20000);
 
-  // State Mode Auto Real (The Odds API + Gemini)
+  // State Mode Auto Real (The Odds API + Tavily + Gemini)
   const [isPreviewingAuto, setIsPreviewingAuto] = useState(false);
   const [isGeneratingAuto, setIsGeneratingAuto] = useState(false);
   const [previewMatches, setPreviewMatches] = useState([]);
@@ -74,48 +82,11 @@ export default function App() {
   const [isBuildingManual, setIsBuildingManual] = useState(false);
   const [manualBuildError, setManualBuildError] = useState('');
 
-  // State Swap, Server Wakeup & Toast
+  // State Swap & Toast
   const [swappingLegId, setSwappingLegId] = useState(null);
-  const [serverStatus, setServerStatus] = useState('waking');
   const [toast, setToast] = useState(null);
 
   const toastTimerRef = useRef(null);
-  const wakeRetryTimerRef = useRef(null);
-
-  const wakeServerSilently = useCallback(() => {
-    if (wakeRetryTimerRef.current) {
-      clearTimeout(wakeRetryTimerRef.current);
-      wakeRetryTimerRef.current = null;
-    }
-
-    const attemptWake = async (attempt) => {
-      try {
-        const health = await checkBackendHealth();
-        if (health?.status === 'ok') {
-          setServerStatus('ready');
-          return;
-        }
-      } catch {
-        // Lanjutkan retry diam-diam saat server Render sedang bangun (cold-start)
-      }
-
-      setServerStatus('waking');
-      if (attempt < 10) {
-        wakeRetryTimerRef.current = setTimeout(() => {
-          attemptWake(attempt + 1);
-        }, 5000);
-      }
-    };
-
-    attemptWake(0);
-  }, []);
-
-  useEffect(() => {
-    wakeServerSilently();
-    return () => {
-      if (wakeRetryTimerRef.current) clearTimeout(wakeRetryTimerRef.current);
-    };
-  }, [wakeServerSilently]);
 
   const showToast = (message, tone = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -127,14 +98,16 @@ export default function App() {
 
   // Mengubah konfigurasi lokal TIDAK memanggil API secara otomatis (hemat kuota)
   const handleAutoConfigChange = (nextConfig) => {
-    const dateChanged = nextConfig.matchDate !== autoConfig.matchDate;
+    const datesChanged =
+      JSON.stringify(nextConfig.selectedDates) !==
+      JSON.stringify(autoConfig.selectedDates);
     const leaguesChanged =
       JSON.stringify(nextConfig.selectedLeagues) !==
       JSON.stringify(autoConfig.selectedLeagues);
 
     setAutoConfig(nextConfig);
 
-    if (dateChanged || leaguesChanged) {
+    if (datesChanged || leaguesChanged) {
       setPreviewMatches([]);
       setHasCheckedPreview(false);
       setEmptyScheduleDates([]);
@@ -148,26 +121,28 @@ export default function App() {
 
     try {
       const result = await previewAutoMatches({
-        date: autoConfig.matchDate,
+        dates: autoConfig.selectedDates,
         leagues: mapLeagueIdsToNames(autoConfig.selectedLeagues),
       });
 
       setPreviewMatches(result.matches);
       setHasCheckedPreview(true);
-      setServerStatus('ready');
       setEmptyScheduleDates(result.availableDates || []);
-      if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
+      if (
+        result.remainingQuota !== null &&
+        result.remainingQuota !== undefined
+      ) {
         setRemainingQuota(result.remainingQuota);
       }
 
       if (result.matches.length > 0) {
         showToast(
-          `Ditemukan ${result.matches.length} pertandingan pada ${autoConfig.matchDate} WIB`
+          `Ditemukan ${result.matches.length} pertandingan pada ${autoConfig.selectedDates.length} tanggal pilihan (WIB)`
         );
       } else {
         setAutoError({
           isNoMatch: true,
-          message: `Tidak ada jadwal pada ${autoConfig.matchDate} WIB untuk liga yang dipilih.`,
+          message: `Tidak ada jadwal pada tanggal pilihan (${autoConfig.selectedDates.join(', ')}) WIB untuk liga tersebut.`,
         });
       }
     } catch (error) {
@@ -186,20 +161,23 @@ export default function App() {
 
     try {
       const result = await generateAutoTicket({
-        date: autoConfig.matchDate,
+        dates: autoConfig.selectedDates,
         leagues: mapLeagueIdsToNames(autoConfig.selectedLeagues),
         riskProfile: autoConfig.riskProfile,
         targetLegs: autoConfig.legCount,
-        preferredMarkets: autoConfig.preferredMarkets,
+        selectedMarkets: autoConfig.selectedMarkets,
+        includeCorners: autoConfig.includeCorners,
       });
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(autoConfig.riskProfile);
-      setServerStatus('ready');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches(result.availableMatches || []);
       setEmptyScheduleDates([]);
-      if (result.remainingQuota !== null && result.remainingQuota !== undefined) {
+      if (
+        result.remainingQuota !== null &&
+        result.remainingQuota !== undefined
+      ) {
         setRemainingQuota(result.remainingQuota);
       }
 
@@ -207,7 +185,10 @@ export default function App() {
         `${result.legs.length} leg parlay disusun (${result.backupLegs?.length || 0} cadangan siap swap instan)`
       );
     } catch (error) {
-      if (error?.data?.remainingQuota !== undefined && error?.data?.remainingQuota !== null) {
+      if (
+        error?.data?.remainingQuota !== undefined &&
+        error?.data?.remainingQuota !== null
+      ) {
         setRemainingQuota(error.data.remainingQuota);
       }
 
@@ -222,12 +203,12 @@ export default function App() {
           isNoMatch: true,
           message:
             error.message ||
-            `Tidak ada jadwal pada ${autoConfig.matchDate} WIB untuk liga terpilih.`,
+            `Tidak ada jadwal pada tanggal terpilih (${autoConfig.selectedDates.join(', ')}) WIB.`,
         });
       } else {
         const msg =
           error?.message ||
-          'Gagal menyusun tiket otomatis via backend Express.';
+          'Gagal menyusun tiket otomatis via backend.';
         setAutoError({ isNoMatch: false, message: msg });
         showToast(msg, 'error');
       }
@@ -239,13 +220,15 @@ export default function App() {
   const handleSelectSuggestedDate = (suggestedDate) => {
     setAutoConfig((prev) => ({
       ...prev,
-      matchDate: suggestedDate,
+      selectedDates: [suggestedDate],
     }));
     setPreviewMatches([]);
     setHasCheckedPreview(false);
     setEmptyScheduleDates([]);
     setAutoError(null);
-    showToast(`Tanggal diubah ke ${suggestedDate} WIB — klik Generate atau Cek Jadwal`);
+    showToast(
+      `Tanggal diubah ke ${suggestedDate} WIB — klik Generate atau Cek Jadwal`
+    );
   };
 
   // Mode Manual -> POST /api/analyze-manual
@@ -262,7 +245,6 @@ export default function App() {
 
       setSlipLegs(result.legs);
       setSlipRiskProfile(riskProfile);
-      setServerStatus('ready');
       setBackupLegs(Array.isArray(result.backupLegs) ? result.backupLegs : []);
       setAutoAvailableMatches([]);
       showToast(
@@ -270,8 +252,7 @@ export default function App() {
       );
     } catch (error) {
       const msg =
-        error?.message ||
-        'Gagal menganalisis pertandingan dengan backend Express.';
+        error?.message || 'Gagal menganalisis pertandingan dengan backend.';
       setManualBuildError(msg);
       showToast(msg, 'error');
     } finally {
@@ -351,7 +332,7 @@ export default function App() {
         rejectedLeg: {
           id: target.id,
           league: target.league,
-          dateWib: autoConfig.matchDate,
+          dateWib: target.dateWib || autoConfig.selectedDates[0],
           kickoffWib: target.kickoffWib,
           match: target.match,
           market: target.market || target.selection,
@@ -367,12 +348,14 @@ export default function App() {
         })),
         availableMatches,
         riskProfile: slipRiskProfile,
+        dates: autoConfig.selectedDates,
+        selectedMarkets: autoConfig.selectedMarkets,
+        includeCorners: autoConfig.includeCorners,
       });
 
       setSlipLegs((prev) =>
         prev.map((l) => (l.id === legId ? replacementLeg : l))
       );
-      setServerStatus('ready');
 
       setAutoAvailableMatches((prev) =>
         prev.filter(
@@ -415,12 +398,12 @@ export default function App() {
 
     const lines = [
       `PARLAYX • ${profileObj.label.toUpperCase()} (${slipLegs.length} LEG)`,
-      `Tanggal: ${autoConfig.matchDate} (WIB)`,
+      `Tanggal Pilihan: ${autoConfig.selectedDates.join(', ')} (WIB)`,
       '----------------------------------------',
-      ...slipLegs.map(
-        (leg, i) =>
-          `${i + 1}. [${leg.league} • ${leg.kickoffWib}] ${leg.match}\n   Market: ${leg.market || leg.selection} @ ${Number(leg.odds).toFixed(2)} (Conf: ${leg.confidence}%)`
-      ),
+      ...slipLegs.map((leg, i) => {
+        const tag = leg.oddsType ? ` [${leg.oddsType}]` : '';
+        return `${i + 1}. [${leg.league} • ${formatLegScheduleLine(leg)}] ${leg.match}\n   Market: ${leg.market || leg.selection} @ ${Number(leg.odds).toFixed(2)}${tag} (Conf: ${leg.confidence}%)`;
+      }),
       '----------------------------------------',
       `Total Odds : ${totalOdds.toFixed(2)}x`,
       `Modal/Stake: ${formatRupiahPlain(stake)}`,
@@ -482,8 +465,6 @@ export default function App() {
           totalLeaguesCount={LEAGUES.length}
           totalPoolCount={livePoolCount}
           activeLegsCount={slipLegs.length}
-          serverStatus={serverStatus}
-          onWakeServer={wakeServerSilently}
           onResetNewTicket={handleResetSlip}
         />
 

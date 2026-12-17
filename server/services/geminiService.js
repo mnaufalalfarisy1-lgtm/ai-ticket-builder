@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { formatWibDateLabel, getTodayWibDate } from './oddsService.js';
 import { researchMatchesBatch } from './researchService.js';
 
 const DEFAULT_PRIMARY_MODEL =
@@ -11,6 +12,17 @@ const FALLBACK_MODELS = [
 const PRIMARY_MODELS = [DEFAULT_PRIMARY_MODEL, ...FALLBACK_MODELS].filter(
   (model, idx, arr) => arr.indexOf(model) === idx
 );
+
+const DEFAULT_MARKETS = [
+  '1X2',
+  'Over/Under',
+  'BTTS',
+  'AH',
+  'HDP',
+  'DC',
+  '12 + Total',
+  '1X2 + BTTS',
+];
 
 let preferredActiveModel = null;
 let discoveredFallbackModels = null;
@@ -88,7 +100,6 @@ async function discoverFlashModels(ai) {
       }
     }
 
-    // Prioritaskan varian flash-lite / flash stabil terlebih dahulu
     list.sort((a, b) => {
       const score = (name) =>
         name.includes('flash-lite') ? 0 : name.includes('flash') ? 1 : 2;
@@ -122,10 +133,6 @@ function buildWrappedError(err, fallbackMsg = 'Terjadi kesalahan pada Gemini API
   return wrapped;
 }
 
-/**
- * Menjalankan generateContent dengan strict JSON, validasi teks tidak kosong,
- * dan logging ringkas status + pesan error asli bila model gagal.
- */
 async function generateStrictJson(ai, requestPayload) {
   const tryModels = async (modelsQueue) => {
     let lastError = null;
@@ -204,7 +211,6 @@ async function generateStrictJson(ai, requestPayload) {
     return firstAttempt;
   }
 
-  // Jika semua model utama 404 (mis. deprecated untuk API key baru), temukan model aktif via API
   if (firstAttempt.allNotFound) {
     const discovered = await discoverFlashModels(ai);
     if (discovered.length > 0) {
@@ -228,8 +234,7 @@ async function generateStrictJson(ai, requestPayload) {
 }
 
 /**
- * Mengekstrak blok JSON murni secara aman dari respons teks AI
- * (menghapus markdown fence ```json ... ``` maupun teks pengantar/penutup).
+ * Mengekstrak blok JSON murni secara aman dari respons teks AI.
  */
 export function parseAIJson(text) {
   if (!text || typeof text !== 'string') {
@@ -335,32 +340,23 @@ export function enrichOddsWithImpliedProbability(oddsData) {
 
   const enriched = {};
 
-  if (oddsData.h2h) {
-    enriched.h2h = {
-      ...oddsData.h2h,
-      impliedProbability: buildImpliedProbMap(oddsData.h2h),
-    };
-  }
-
-  if (oddsData.totals) {
-    enriched.totals = {
-      ...oddsData.totals,
-      impliedProbability: buildImpliedProbMap(oddsData.totals),
-    };
-  }
-
-  if (oddsData.derived) {
-    enriched.derived = {};
-    if (oddsData.derived.doubleChance) {
-      enriched.derived.doubleChance = {
-        ...oddsData.derived.doubleChance,
-        impliedProbability: buildImpliedProbMap(oddsData.derived.doubleChance),
-      };
-    }
-    if (oddsData.derived.ah0) {
-      enriched.derived.ah0 = {
-        ...oddsData.derived.ah0,
-        impliedProbability: buildImpliedProbMap(oddsData.derived.ah0),
+  for (const [key, val] of Object.entries(oddsData)) {
+    if (!val || typeof val !== 'object') continue;
+    if (key === 'derived') {
+      const derivedEnriched = {};
+      for (const [dKey, dVal] of Object.entries(val)) {
+        if (dVal && typeof dVal === 'object') {
+          derivedEnriched[dKey] = {
+            ...dVal,
+            impliedProbability: buildImpliedProbMap(dVal),
+          };
+        }
+      }
+      enriched.derived = derivedEnriched;
+    } else {
+      enriched[key] = {
+        ...val,
+        impliedProbability: buildImpliedProbMap(val),
       };
     }
   }
@@ -388,6 +384,141 @@ function attachImpliedProbabilityToMatch(item) {
   }
 
   return item;
+}
+
+/**
+ * Balanced Capping: membatasi maksimal 8–10 laga untuk Tavily,
+ * dengan distribusi merata (round-robin) lintas tanggal yang dipilih user.
+ */
+export function selectBalancedCandidatesByDate(
+  matches = [],
+  selectedDates = [],
+  maxTotal = 10
+) {
+  if (!Array.isArray(matches) || matches.length <= maxTotal) {
+    return Array.isArray(matches) ? [...matches] : [];
+  }
+
+  const byDate = new Map();
+  for (const m of matches) {
+    const key = m.dateWib || 'unknown';
+    if (!byDate.has(key)) byDate.set(key, []);
+    byDate.get(key).push(m);
+  }
+
+  // Diversifikasi urutan liga di dalam setiap bucket tanggal
+  const interleaveByLeague = (list) => {
+    const leagueMap = new Map();
+    for (const item of list) {
+      const lKey = item.league || 'Other';
+      if (!leagueMap.has(lKey)) leagueMap.set(lKey, []);
+      leagueMap.get(lKey).push(item);
+    }
+    const queues = Array.from(leagueMap.values());
+    const out = [];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const q of queues) {
+        if (q.length > 0) {
+          out.push(q.shift());
+          added = true;
+        }
+      }
+    }
+    return out;
+  };
+
+  const orderedDateKeys = [];
+  if (Array.isArray(selectedDates) && selectedDates.length > 0) {
+    for (const d of selectedDates) {
+      if (byDate.has(d) && !orderedDateKeys.includes(d)) {
+        orderedDateKeys.push(d);
+      }
+    }
+  }
+  for (const d of Array.from(byDate.keys()).sort()) {
+    if (!orderedDateKeys.includes(d)) orderedDateKeys.push(d);
+  }
+
+  const buckets = orderedDateKeys.map((d) => interleaveByLeague(byDate.get(d)));
+  const selected = [];
+
+  while (selected.length < maxTotal) {
+    let pushedInRound = false;
+    for (const bucket of buckets) {
+      if (selected.length >= maxTotal) break;
+      if (bucket.length > 0) {
+        selected.push(bucket.shift());
+        pushedInRound = true;
+      }
+    }
+    if (!pushedInRound) break;
+  }
+
+  return selected;
+}
+
+/**
+ * Menentukan `oddsType` ("LIVE" vs "EST") secara ketat sesuai aturan market.
+ */
+function resolveOddsType(marketText, aiOddsType, matchedEvent) {
+  const m = String(marketText || '').toLowerCase();
+
+  // Market turunan / estimasi / combo / 3-way / BTTS / Corners -> wajib EST
+  const isAlwaysEst =
+    /\b(dc|double\s*chance|1x|x2|12)\b/i.test(m) ||
+    /\b(hdp|european\s*handicap|3-way|3\s*way)\b/i.test(m) ||
+    /\b(btts|both\s*teams?\s*to\s*score|gg)\b/i.test(m) ||
+    m.includes('+') ||
+    m.includes('corner') ||
+    m.includes('sudut') ||
+    /\bah\s*0\.0\b/i.test(m) ||
+    /\bdnb\b/i.test(m) ||
+    /\bdraw\s*no\s*bet\b/i.test(m);
+
+  if (isAlwaysEst) {
+    return 'EST';
+  }
+
+  const isLiveCategory =
+    /\b(1x2|home\s*win|away\s*win|draw|ml|moneyline)\b/i.test(m) ||
+    /\b(over|under|o\/u|totals?)\b/i.test(m) ||
+    /\b(ah|asian\s*handicap|spread)\b/i.test(m);
+
+  if (!isLiveCategory) {
+    return aiOddsType === 'LIVE' ? 'LIVE' : 'EST';
+  }
+
+  // Pada Mode Auto, pastikan harga live benar-benar ada di The Odds API match tersebut
+  if (matchedEvent?.odds) {
+    if (/\b(1x2|home|away|draw)\b/i.test(m) && !/\b(ah|asian|o\/u|over|under)\b/i.test(m)) {
+      return matchedEvent.odds['1X2'] ? 'LIVE' : 'EST';
+    }
+    if (/\b(over|under|o\/u|totals?)\b/i.test(m)) {
+      const apiTotals = matchedEvent.odds['O/U'];
+      if (!apiTotals) return 'EST';
+      const pointMatch = m.match(/(\d+(?:\.\d+)?)/);
+      if (pointMatch && Number(pointMatch[1]) !== Number(apiTotals.point)) {
+        return 'EST';
+      }
+      return 'LIVE';
+    }
+    if (/\b(ah|asian\s*handicap|spread)\b/i.test(m)) {
+      const apiAh = matchedEvent.odds.AH;
+      if (!apiAh) return 'EST';
+      const pointMatch = m.match(/([+-]?\d+(?:\.\d+)?)/);
+      if (
+        pointMatch &&
+        Math.abs(Number(pointMatch[1])) !== Math.abs(Number(apiAh.point))
+      ) {
+        return 'EST';
+      }
+      return 'LIVE';
+    }
+  }
+
+  return aiOddsType === 'EST' ? 'EST' : 'LIVE';
 }
 
 function normalizeExtractedRow(row, index) {
@@ -439,28 +570,58 @@ function findResearchItemForMatch(researchItems = [], matchName = '') {
   );
 }
 
-function normalizeAnalyzedLeg(row, index, researchItems = []) {
+function normalizeAnalyzedLeg(
+  row,
+  index,
+  researchItems = [],
+  matchedEvent = null
+) {
   const marketText = String(row?.market || row?.selection || '1X2').trim();
   const confidenceRaw = Number.parseInt(row?.confidence, 10);
   const confidence = Number.isFinite(confidenceRaw)
     ? Math.min(99, Math.max(1, confidenceRaw))
     : 72;
 
-  const matchName = String(row?.match || `Match ${index + 1}`).trim();
+  const matchName = String(
+    matchedEvent?.match || row?.match || `Match ${index + 1}`
+  ).trim();
   const researchMatchData = findResearchItemForMatch(researchItems, matchName);
+
+  const dateWib =
+    matchedEvent?.dateWib ||
+    row?.dateWib ||
+    researchMatchData?.dateWib ||
+    getTodayWibDate();
+  const dateLabelWib =
+    matchedEvent?.dateLabelWib ||
+    row?.dateLabelWib ||
+    formatWibDateLabel(dateWib);
+  const kickoffWib = String(
+    matchedEvent?.kickoffWib || row?.kickoffWib || 'TBA WIB'
+  ).trim();
+
+  const oddsType = resolveOddsType(
+    marketText,
+    row?.oddsType,
+    matchedEvent
+  );
 
   return {
     id: String(row?.id || `ai-leg-${Date.now()}-${index + 1}`),
     matchId: String(
-      row?.matchId ||
+      matchedEvent?.id ||
+        row?.matchId ||
         matchName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     ),
-    league: String(row?.league || 'Football').trim(),
+    league: String(matchedEvent?.league || row?.league || 'Football').trim(),
     match: matchName,
-    kickoffWib: String(row?.kickoffWib || 'TBA WIB').trim(),
+    dateWib,
+    dateLabelWib,
+    kickoffWib,
     market: marketText,
     selection: marketText,
     odds: toSafeOdds(row?.odds, 1.75),
+    oddsType,
     confidence,
     analysis: {
       xgForm: String(
@@ -481,27 +642,79 @@ function normalizeAnalyzedLeg(row, index, researchItems = []) {
       ).trim(),
       valueOdds: String(
         row?.analysis?.valueOdds ||
-          'Kalkulasi implied probability (1 / odds) dibanding estimasi peluang berbasis riset.'
+          'Kalkulasi implied probability dibanding estimasi peluang berbasis riset.'
       ).trim(),
     },
     sources: normalizeSources(row?.sources, researchMatchData),
   };
 }
 
+function buildMarketRulesBlock({
+  selectedMarkets = DEFAULT_MARKETS,
+  includeCorners = false,
+}) {
+  const activeSet = new Set(
+    Array.isArray(selectedMarkets) && selectedMarkets.length > 0
+      ? selectedMarkets
+      : DEFAULT_MARKETS
+  );
+
+  const lines = [
+    `Market yang diizinkan: ${Array.from(activeSet).join(', ')}${includeCorners ? ', Corners (Over/Under Corners, Corner 1X2, Corner Handicap)' : ''}.`,
+    'ATURAN DEFINISI MARKET ANTI-NABRAK:',
+  ];
+
+  if (activeSet.has('DC')) {
+    lines.push(
+      '- DC (Double Chance: 1X, X2, 12): Khusus proteksi hasil ganda. JANGAN memilih AH +0.5 jika DC aktif (gunakan DC agar tidak duplikat makna).'
+    );
+  }
+  if (activeSet.has('AH')) {
+    lines.push(
+      '- AH (Asian Handicap): Handicap 2 arah (.0, .25, .5, .75, -1.0, -1.5) dengan mekanisme void/half-win. (Catatan: AH 0.0 berasal dari turunan DNB sehingga oddsType="EST", sedangkan line spreads langsung dari API adalah "LIVE").'
+    );
+  }
+  if (activeSet.has('HDP')) {
+    lines.push(
+      '- HDP (European Handicap / 3-Way): Handicap 3 arah angka bulat (contoh: "HDP -1" butuh menang selisih minimal 2 gol, tidak ada void).'
+    );
+  }
+  if (activeSet.has('12 + Total') || activeSet.has('1X2 + BTTS')) {
+    lines.push(
+      '- 12 + Total & 1X2 + BTTS: Market combo hasil + gol/BTTS berdasarkan kecocokan data xG, tren kebobolan, dan taktik dari riset Tavily.'
+    );
+  }
+
+  // Modular Corner block: disisipkan HANYA jika includeCorners === true
+  if (includeCorners) {
+    lines.push(
+      '- Corners (AKTIF): Boleh memilih Over/Under Corners (mis. Over 9.5 Corners), Corner 1X2, atau Corner Handicap jika riset Tavily/karakter sayap & pressing kedua tim mendukung intensitas sepak pojok.'
+    );
+  }
+
+  lines.push(
+    'ATURAN FIELD `oddsType` WAJIB DI SETIAP LEG:',
+    '- Set `"oddsType": "LIVE"` HANYA jika pick berasal dari `1X2`, `Over/Under` (sesuai line API), atau `AH` (sesuai line `spreads` API) yang angka odds-nya langsung dari The Odds API.',
+    '- Set `"oddsType": "EST"` untuk pick dari `DC`, `HDP`, `BTTS`, `12 + Total`, `1X2 + BTTS`, `AH 0.0` (turunan), maupun `Corners`.'
+  );
+
+  return lines.join('\n');
+}
+
 const STRICT_GROUNDING_SYSTEM_PROMPT = `Anda adalah Analis Sepak Bola Kuantitatif & Pakar Value Betting profesional.
-Tugas Anda adalah menganalisis pertandingan sepak bola berdasarkan **Data Riset Web Tavily** dan **Angka Odds** yang disediakan user menggunakan **Rubrik Analisis 5 Pilar**:
-1. **xG & Form (xgForm)**: Metrik Expected Goals (xG), Expected Goals Against (xGA), shot quality, dan performa kandang-tandang terkini yang ada pada data riset.
+Tugas Anda adalah menganalisis pertandingan sepak bola berdasarkan **Data Riset Web Tavily** dan **Angka Odds + Implied Probability** yang disediakan menggunakan **Rubrik Analisis 5 Pilar**:
+1. **xG & Form (xgForm)**: Metrik Expected Goals (xG), xGA, shot quality, dan performa kandang-tandang terkini dari data riset.
 2. **Skuad / Cedera / Rotasi (squadInjury)**: Kabar cedera pemain, skorsing, prediksi lineup, atau kelelahan jadwal yang tercantum di data riset.
 3. **Benturan Taktik (tactics)**: Kecocokan gaya main, pressing, dan celah pertahanan berdasarkan data riset.
 4. **Konteks Laga (matchContext)**: Urgensi klasemen, derby, atau fase kompetisi.
-5. **Value Odds (valueOdds)**: Kalkulasi implied probability (1 / odds * 100%) dibanding peluang riil dari riset untuk profil risiko:
+5. **Value Odds (valueOdds)**: Bandingkan \`impliedProbability\` yang sudah dihitung backend dengan probabilitas riil dari riset untuk profil risiko:
    - "Safe Value" (5x–15x): prioritaskan probabilitas tinggi, varians rendah.
    - "Balanced" (20x–50x): keseimbangan +EV optimal pada market utama & gol.
    - "Longshot" (80x++): varians tinggi mengejar odds besar yang tetap masuk akal.
 
 ATURAN ANTI-HALUSINASI MUTLAK:
-- Analisis 5 pilar WAJIB merujuk langsung pada data riset web Tavily dan angka odds yang diberikan dalam prompt.
-- DILARANG KERAS mengarang nama pemain cedera, skor pertandingan terakhir, atau susunan lineup yang TIDAK tercantum di data riset. Jika suatu detail (misalnya nama pemain cedera atau angka xG pasti) tidak muncul di hasil riset, tuliskan secara jujur dan eksplisit bahwa info tersebut belum terkonfirmasi di riset terkini.
+- Analisis 5 pilar WAJIB merujuk langsung pada data riset web Tavily dan angka odds/impliedProbability yang diberikan.
+- DILARANG KERAS mengarang nama pemain cedera, skor terakhir, atau susunan lineup yang TIDAK tercantum di data riset. Jika detail tertentu tidak muncul di hasil riset, tuliskan jujur dan eksplisit bahwa info tersebut belum terkonfirmasi di riset terkini.
 - Setiap pilar ditulis dalam Bahasa Indonesia yang tajam, faktual, dan ringkas (1–2 kalimat padat per pilar).
 - Output WAJIB berupa JSON murni valid sesuai skema yang diminta.`;
 
@@ -514,7 +727,17 @@ export async function extractOddsFromInput({ images = [], rawText = '' }) {
   const parts = [
     {
       text: `Baca seluruh screenshot sportsbook dan/atau teks daftar pertandingan berikut dengan sangat teliti.
-Ekstrak setiap baris pertandingan, nama liga (jika tertera atau bisa diidentifikasi dari klub; jika tidak jelas tulis "Football"), jam kickoff (format "HH:MM WIB" jika terlihat, jika tidak tulis "TBA WIB"), pilihan market/taruhan, dan angka odds desimal persis seperti yang tertera.
+Kenali semua jenis market sepak bola yang mungkin tertera di screenshot:
+- 1X2 (Home / Draw / Away)
+- Over/Under (Goals)
+- BTTS (Both Teams To Score)
+- AH (Asian Handicap 2-way, mis. -0.5, +0.25, 0.0)
+- HDP (European / 3-Way Handicap angka bulat, mis. HDP -1, +2)
+- DC (Double Chance: 1X, X2, 12)
+- Combo (12 + Total, 1X2 + BTTS)
+- Corners (Over/Under Corners, Corner 1X2, Corner Handicap)
+
+Ekstrak setiap baris pertandingan, nama liga (jika terlihat atau dapat diidentifikasi; jika tidak jelas tulis "Football"), jam kickoff (format "HH:MM WIB" jika terlihat, jika tidak tulis "TBA WIB"), pilihan market/taruhan secara akurat, dan angka odds desimal persis seperti tertera.
 
 Kembalikan JSON array murni dengan skema persis berikut:
 [
@@ -553,7 +776,7 @@ Jika ada teks mentah di bawah ini, gabungkan juga bersama hasil pembacaan gambar
     contents: parts,
     config: {
       systemInstruction:
-        'Anda adalah mesin OCR Sportsbook presisi tinggi. Ekstrak nama pertandingan sepak bola, liga, waktu kickoff, pilihan market, dan angka odds desimal ke dalam JSON array valid.',
+        'Anda adalah mesin OCR Sportsbook presisi tinggi. Kenali market 1X2, Over/Under, BTTS, AH, HDP (3-Way), DC, combo 12 + Total / 1X2 + BTTS, serta Corners secara akurat ke dalam JSON array valid.',
       temperature: 0.1,
     },
   });
@@ -582,8 +805,13 @@ export async function analyzeManualParlay({
     Math.min(matches.length, Number(targetLegs) || matches.length)
   );
 
-  // Tahap Search: Riset web via Tavily (maks 10 laga, cache 4 jam, gagal total -> error)
-  const research = await researchMatchesBatch(matches, 10);
+  const hasCornerInput = matches.some((m) =>
+    /corner|sudut/i.test(`${m?.market || ''} ${m?.selection || ''}`)
+  );
+
+  const research = await researchMatchesBatch(matches, 10, {
+    includeCorners: hasCornerInput,
+  });
 
   const matchesWithImplied = matches.map((m) =>
     attachImpliedProbabilityToMatch(m)
@@ -596,8 +824,15 @@ export async function analyzeManualParlay({
         ? 'Longshot (80x++, agresif mengejar value odds tinggi)'
         : 'Balanced (20x–50x, keseimbangan EV & risiko)';
 
+  const marketRules = buildMarketRulesBlock({
+    selectedMarkets: DEFAULT_MARKETS,
+    includeCorners: hasCornerInput,
+  });
+
   const prompt = `Analisis daftar pertandingan berikut berdasarkan DATA RISET WEB TAVILY di bawah dan susun ${desiredCount} leg parlay utama sesuai Profil Risiko: ${profileLabel}.
 Jika terdapat laga kandidat tersisa di daftar yang belum terpakai di "legs", susun juga maksimal 2–3 "backupLegs" (tanpa duplikasi laga dengan "legs"); jika seluruh laga sudah masuk "legs", isi "backupLegs": [].
+
+${marketRules}
 
 Daftar pertandingan, odds, & impliedProbability dari platform user:
 ${JSON.stringify(matchesWithImplied, null, 2)}
@@ -612,9 +847,11 @@ Skema JSON output wajib:
       "id": "ai-leg-1",
       "league": "Nama Liga",
       "match": "Home vs Away",
+      "dateWib": "YYYY-MM-DD",
       "kickoffWib": "22:00 WIB",
       "market": "Pilihan Market Tegas",
       "odds": 1.85,
+      "oddsType": "LIVE",
       "confidence": 81,
       "analysis": {
         "xgForm": "...",
@@ -648,21 +885,32 @@ Skema JSON output wajib:
   }
 
   const rawBackups = Array.isArray(parsed?.backupLegs) ? parsed.backupLegs : [];
-  const mainLegs = rawLegs.map((leg, idx) =>
-    normalizeAnalyzedLeg(leg, idx, research.items)
-  );
+  const mainLegs = rawLegs.map((leg, idx) => {
+    const srcMatch = matches.find(
+      (m) =>
+        m.id === leg.id ||
+        String(m.match || '').toLowerCase() === String(leg.match || '').toLowerCase()
+    );
+    return normalizeAnalyzedLeg(leg, idx, research.items, srcMatch || null);
+  });
   const mainMatchNames = new Set(mainLegs.map((l) => l.match.toLowerCase()));
 
   const backupLegs = rawBackups
     .filter((b) => b?.match && !mainMatchNames.has(String(b.match).toLowerCase()))
     .slice(0, 3)
-    .map((b, idx) =>
-      normalizeAnalyzedLeg(
+    .map((b, idx) => {
+      const srcMatch = matches.find(
+        (m) =>
+          m.id === b.id ||
+          String(m.match || '').toLowerCase() === String(b.match || '').toLowerCase()
+      );
+      return normalizeAnalyzedLeg(
         { ...b, id: b.id || `backup-manual-${Date.now()}-${idx}` },
         idx,
-        research.items
-      )
-    );
+        research.items,
+        srcMatch || null
+      );
+    });
 
   return {
     legs: mainLegs,
@@ -679,27 +927,42 @@ export async function swapSingleLeg({
   currentLegs = [],
   availableMatches = [],
   riskProfile = 'balanced',
+  dates = [],
+  selectedMarkets = DEFAULT_MARKETS,
+  includeCorners = false,
 }) {
   const ai = getAIClient();
 
   const activeMatchNames = currentLegs.map((l) => l.match).filter(Boolean);
-  const candidatePool = (availableMatches || [])
-    .filter((m) => {
-      const mName = typeof m === 'string' ? m : m.match;
-      return (
-        mName &&
-        mName.toLowerCase() !== String(rejectedLeg?.match || '').toLowerCase() &&
-        !activeMatchNames.some(
-          (active) => active.toLowerCase() === mName.toLowerCase()
-        )
-      );
-    })
-    .slice(0, 8);
+  let candidatePool = (availableMatches || []).filter((m) => {
+    const mName = typeof m === 'string' ? m : m.match;
+    return (
+      mName &&
+      mName.toLowerCase() !== String(rejectedLeg?.match || '').toLowerCase() &&
+      !activeMatchNames.some(
+        (active) => active.toLowerCase() === mName.toLowerCase()
+      )
+    );
+  });
 
-  // Tahap Search: Riset kandidat pengganti (atau rejectedLeg bila pool cadangan kosong)
+  // Jika user mengirim filter `dates`, utamakan kandidat di tanggal-tanggal tersebut lalu seimbangkan round-robin
+  if (Array.isArray(dates) && dates.length > 0) {
+    const dateSet = new Set(dates);
+    const dateFiltered = candidatePool.filter(
+      (m) => !m?.dateWib || dateSet.has(m.dateWib)
+    );
+    if (dateFiltered.length > 0) {
+      candidatePool = dateFiltered;
+    }
+  }
+
+  candidatePool = selectBalancedCandidatesByDate(candidatePool, dates, 8);
+
   const researchTargets =
     candidatePool.length > 0 ? candidatePool : [rejectedLeg];
-  const research = await researchMatchesBatch(researchTargets, 8);
+  const research = await researchMatchesBatch(researchTargets, 8, {
+    includeCorners,
+  });
 
   const targetOdds = toSafeOdds(rejectedLeg?.odds, 1.75);
   const rejectedLegWithImplied = attachImpliedProbabilityToMatch(rejectedLeg);
@@ -707,7 +970,14 @@ export async function swapSingleLeg({
     attachImpliedProbabilityToMatch(c)
   );
 
+  const marketRules = buildMarketRulesBlock({
+    selectedMarkets,
+    includeCorners,
+  });
+
   const prompt = `User ingin MENUKAR (swap/reroll) 1 leg berikut dari Bet Slip karena ingin opsi risiko yang lebih sehat atau peluang lebih meyakinkan.
+
+${marketRules}
 
 Leg yang ditolak / diganti:
 ${JSON.stringify(rejectedLegWithImplied, null, 2)}
@@ -725,15 +995,17 @@ Profil Risiko aktif: ${riskProfile}
 Kisaran target odds pengganti yang ideal: sekitar ${(targetOdds * 0.75).toFixed(2)} – ${(targetOdds * 1.3).toFixed(2)}.
 
 Tugas Anda:
-1. Pilih TEPAT 1 leg pengganti terbaik dari kandidat di atas (atau alternatif market jauh lebih aman pada laga teriset bila pool cadangan kosong) merujuk ketat pada data riset Tavily.
+1. Pilih TEPAT 1 leg pengganti terbaik dari kandidat di atas (atau alternatif market lebih aman pada laga teriset bila pool cadangan kosong) merujuk ketat pada data riset Tavily.
 2. Kembalikan 1 JSON object murni (BUKAN array) dengan skema persis:
 {
   "id": "swap-leg-1",
   "league": "Nama Liga",
   "match": "Home vs Away",
+  "dateWib": "YYYY-MM-DD",
   "kickoffWib": "22:00 WIB",
   "market": "Pilihan Market Tegas",
   "odds": 1.78,
+  "oddsType": "LIVE",
   "confidence": 80,
   "analysis": {
     "xgForm": "...",
@@ -771,71 +1043,90 @@ Tugas Anda:
     {
       ...rawLeg,
       id: `swap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      league: matchedCandidate?.league || rawLeg.league,
-      kickoffWib: matchedCandidate?.kickoffWib || rawLeg.kickoffWib,
     },
     0,
-    research.items
+    research.items,
+    matchedCandidate || null
   );
 }
 
 /**
- * 4. Pilih & analisis kombinasi parlay Mode Auto (The Odds API + Tavily Search + Strict JSON Gemini).
+ * 4. Pilih & analisis kombinasi parlay Mode Auto (Multi-Date Balanced Capping + Market Luas + Tavily + Gemini).
  */
 export async function generateAutoParlayWithAI({
+  dates = [],
   date,
   matches = [],
   riskProfile = 'balanced',
   targetLegs = 5,
+  selectedMarkets = DEFAULT_MARKETS,
   preferredMarkets = [],
+  includeCorners = false,
 }) {
   const ai = getAIClient();
+
+  const effectiveDates =
+    Array.isArray(dates) && dates.length > 0 ? dates : date ? [date] : [];
+
+  const effectiveMarkets =
+    Array.isArray(selectedMarkets) && selectedMarkets.length > 0
+      ? selectedMarkets
+      : Array.isArray(preferredMarkets) && preferredMarkets.length > 0
+        ? preferredMarkets
+        : DEFAULT_MARKETS;
 
   const desiredLegs = Math.max(
     1,
     Math.min(matches.length, Number(targetLegs) || 5)
   );
 
-  // Riset hingga 10 laga kandidat terawal di tanggal tersebut via Tavily (cache 4 jam)
-  const researchCandidateCount = Math.min(10, matches.length);
-  const researchedPool = matches.slice(0, researchCandidateCount);
-  const research = await researchMatchesBatch(researchedPool, 10);
+  // Balanced Capping: maksimal 10 laga, didistribusikan merata round-robin lintas tanggal terpilih
+  const researchedPool = selectBalancedCandidatesByDate(
+    matches,
+    effectiveDates,
+    10
+  );
+  const research = await researchMatchesBatch(researchedPool, 10, {
+    includeCorners,
+  });
 
   const profileLabel =
     riskProfile === 'safe'
       ? 'Safe Value (target total odds 5x–15x, prioritaskan probabilitas tinggi & varians rendah)'
       : riskProfile === 'longshot'
-        ? 'Longshot (target total odds 80x++, agresif mengejar value odds tinggi / underdog / over tinggi)'
+        ? 'Longshot (target total odds 80x++, agresif mengejar value odds tinggi / underdog / combo)'
         : 'Balanced (target total odds 20x–50x, keseimbangan Expected Value +EV & varians sehat)';
-
-  const marketInstruction =
-    Array.isArray(preferredMarkets) && preferredMarkets.length > 0
-      ? `Prioritaskan tipe market berikut: ${preferredMarkets.join(', ')}. (Gunakan angka odds real h2h/totals yang tersedia atau nilai derived Double Chance / AH 0.0 bila diminta).`
-      : 'Bebas memilih market paling +EV (prioritaskan market h2h / 1X2 atau totals Over/Under yang memiliki harga real di daftar laga).';
 
   const compactMatches = researchedPool.map((m) => ({
     id: m.id,
     league: m.league,
+    dateWib: m.dateWib,
     kickoffWib: m.kickoffWib,
     match: m.match,
     bookmaker: m.bookmaker,
     odds: enrichOddsWithImpliedProbability(m.odds),
   }));
 
-  const prompt = `Tanggal pertandingan (WIB): ${date}
+  const marketRules = buildMarketRulesBlock({
+    selectedMarkets: effectiveMarkets,
+    includeCorners,
+  });
+
+  const prompt = `Rentang Tanggal Pertandingan (WIB): ${effectiveDates.join(', ') || date}
 Profil Risiko: ${profileLabel}
 Jumlah Leg Utama yang Diminta: ${desiredLegs} leg (pilih TEPAT ${desiredLegs} pertandingan berbeda dari daftar di bawah; JANGAN mengarang pertandingan di luar daftar!).
-Preferensi Market: ${marketInstruction}
 
-Daftar jadwal, odds pasar real & impliedProbability dari The Odds API:
+${marketRules}
+
+Daftar jadwal, odds ringkas & impliedProbability dari The Odds API:
 ${JSON.stringify(compactMatches, null, 2)}
 
 DATA RISET WEB TAVILY TERKINI (RUJUKAN WAJIB):
 ${research.combinedSummary}
 
 Aturan wajib:
-1. Analisis 5 pilar WAJIB merujuk langsung pada DATA RISET WEB TAVILY di atas dan angka odds asli. Jangan mengarang fakta yang tidak ada di riset.
-2. Gunakan nama match, league, dan kickoffWib yang PERSIS sama dengan daftar di atas.
+1. Analisis 5 pilar WAJIB merujuk langsung pada DATA RISET WEB TAVILY di atas dan angka odds/impliedProbability. Jangan mengarang fakta yang tidak ada di riset.
+2. Gunakan nama match, league, dateWib, dan kickoffWib yang PERSIS sama dengan daftar di atas.
 3. Selain "legs" utama (${desiredLegs} leg), sertakan juga "backupLegs" berisi 2–3 leg cadangan tervalidasi dari sisa laga di daftar di atas yang TIDAK duplikat dengan "legs" (jika sisa laga kurang dari 2, sesuaikan jumlahnya atau isi []).
 4. Kembalikan JSON object murni dengan struktur persis berikut:
 {
@@ -844,9 +1135,11 @@ Aturan wajib:
       "id": "id-laga-dari-daftar",
       "league": "Nama Liga",
       "match": "Home Team vs Away Team",
+      "dateWib": "YYYY-MM-DD",
       "kickoffWib": "22:00 WIB",
       "market": "Pilihan Market Tegas",
       "odds": 1.85,
+      "oddsType": "LIVE",
       "confidence": 80,
       "analysis": {
         "xgForm": "...",
@@ -902,13 +1195,10 @@ Aturan wajib:
         id: matchedEvent
           ? `${prefix}-${matchedEvent.id}-${idx}`
           : `${prefix}-${Date.now()}-${idx}`,
-        matchId: matchedEvent?.id || rawLeg.id,
-        league: matchedEvent?.league || rawLeg.league,
-        match: matchedEvent?.match || rawLeg.match,
-        kickoffWib: matchedEvent?.kickoffWib || rawLeg.kickoffWib,
       },
       idx,
-      research.items
+      research.items,
+      matchedEvent || null
     );
   };
 
@@ -939,6 +1229,7 @@ Aturan wajib:
       id: ev.id,
       league: ev.league,
       dateWib: ev.dateWib,
+      dateLabelWib: ev.dateLabelWib,
       kickoffWib: ev.kickoffWib,
       match: ev.match,
       bookmaker: ev.bookmaker,

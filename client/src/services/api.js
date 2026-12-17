@@ -7,7 +7,7 @@ const JPEG_QUALITY = 0.8;
 
 /**
  * Mengubah File/Blob atau data-URL gambar menjadi Base64 JPEG ringan
- * (resize otomatis jika lebar > 1400px, kualitas JPEG 0.85).
+ * (resize otomatis jika lebar > 1200px, kualitas JPEG 0.8 agar aman < 4.5MB di Vercel).
  */
 export async function compressImageToBase64(screenshotItem) {
   const sourceUrl = screenshotItem?.file
@@ -82,7 +82,7 @@ async function requestJson(endpoint, options = {}) {
     });
   } catch {
     throw new Error(
-      'Server sedang bangun (~30-50 detik), coba klik ulang sebentar lagi.'
+      'Gagal terhubung ke server API. Periksa koneksi internet Anda lalu coba lagi.'
     );
   }
 
@@ -103,11 +103,11 @@ async function requestJson(endpoint, options = {}) {
     }
 
     if (!payload && [502, 503, 504].includes(response.status)) {
-      const wakeErr = new Error(
-        'Server sedang bangun (~30-50 detik), coba klik ulang sebentar lagi.'
+      const timeoutErr = new Error(
+        'Server API sedang sibuk atau melewati batas waktu (timeout). Silakan coba lagi sebentar.'
       );
-      wakeErr.status = response.status;
-      throw wakeErr;
+      timeoutErr.status = response.status;
+      throw timeoutErr;
     }
 
     const serverMsg =
@@ -121,10 +121,6 @@ async function requestJson(endpoint, options = {}) {
   }
 
   return payload;
-}
-
-export async function checkBackendHealth(signal) {
-  return requestJson('/api/health', { method: 'GET', signal });
 }
 
 export async function extractOddsFromBackend({ screenshots = [], rawText = '' }) {
@@ -169,6 +165,9 @@ export async function swapLegWithBackend({
   currentLegs = [],
   availableMatches = [],
   riskProfile = 'balanced',
+  dates = [],
+  selectedMarkets = [],
+  includeCorners = false,
 }) {
   const data = await requestJson('/api/swap-leg', {
     method: 'POST',
@@ -177,6 +176,9 @@ export async function swapLegWithBackend({
       currentLegs,
       availableMatches,
       riskProfile,
+      dates,
+      selectedMarkets,
+      includeCorners,
     }),
   });
 
@@ -188,11 +190,14 @@ export async function swapLegWithBackend({
   return leg;
 }
 
-export async function previewAutoMatches({ date, leagues = [] }) {
-  const data = await requestJson('/api/auto/preview-matches', {
+export async function previewAutoMatches({ dates = [], date, leagues = [] }) {
+  const finalDates =
+    Array.isArray(dates) && dates.length > 0 ? dates : date ? [date] : [];
+
+  const data = await requestJson('/api/matches', {
     method: 'POST',
     body: JSON.stringify({
-      date,
+      dates: finalDates,
       leagues,
     }),
   });
@@ -200,6 +205,7 @@ export async function previewAutoMatches({ date, leagues = [] }) {
   return {
     matches: Array.isArray(data?.matches) ? data.matches : [],
     totalMatches: Number(data?.totalMatches) || 0,
+    dates: Array.isArray(data?.dates) ? data.dates : finalDates,
     availableDates: Array.isArray(data?.availableDates)
       ? data.availableDates
       : [],
@@ -208,20 +214,26 @@ export async function previewAutoMatches({ date, leagues = [] }) {
 }
 
 export async function generateAutoTicket({
+  dates = [],
   date,
   leagues = [],
   riskProfile = 'balanced',
   targetLegs = 5,
-  preferredMarkets = [],
+  selectedMarkets = [],
+  includeCorners = false,
 }) {
+  const finalDates =
+    Array.isArray(dates) && dates.length > 0 ? dates : date ? [date] : [];
+
   const data = await requestJson('/api/generate-auto', {
     method: 'POST',
     body: JSON.stringify({
-      date,
+      dates: finalDates,
       leagues,
       riskProfile,
       targetLegs,
-      preferredMarkets,
+      selectedMarkets,
+      includeCorners,
     }),
   });
 

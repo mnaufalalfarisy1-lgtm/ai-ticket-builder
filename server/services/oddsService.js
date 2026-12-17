@@ -1,6 +1,7 @@
 import { readCache, writeCache } from '../utils/cache.js';
 
 const ODDS_API_BASE = 'https://api.the-odds-api.com/v4/sports';
+const CACHE_KEY_PREFIX = 'v2_';
 
 const LEAGUE_DEFINITIONS = [
   {
@@ -75,10 +76,17 @@ const wibFormatter = new Intl.DateTimeFormat('en-CA', {
   hour12: false,
 });
 
+const wibShortDateFormatter = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+});
+
 export function convertUtcToWib(isoUtc) {
   const dateObj = new Date(isoUtc);
   if (Number.isNaN(dateObj.getTime())) {
-    return { dateWib: '', kickoffWib: 'TBA WIB' };
+    return { dateWib: '', kickoffWib: 'TBA WIB', dateLabelWib: '' };
   }
 
   const parts = wibFormatter.formatToParts(dateObj);
@@ -92,8 +100,16 @@ export function convertUtcToWib(isoUtc) {
   const hour = map.hour === '24' ? '00' : map.hour;
   const dateWib = `${map.year}-${map.month}-${map.day}`;
   const kickoffWib = `${hour}:${map.minute} WIB`;
+  const dateLabelWib = wibShortDateFormatter.format(dateObj);
 
-  return { dateWib, kickoffWib };
+  return { dateWib, kickoffWib, dateLabelWib };
+}
+
+export function formatWibDateLabel(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const d = new Date(`${isoDate}T12:00:00+07:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return wibShortDateFormatter.format(d);
 }
 
 export function getTodayWibDate() {
@@ -125,7 +141,20 @@ function getBookmakerPriority(bookmaker) {
   return idx === -1 ? 99 : idx;
 }
 
-function extractH2HOdds(market, homeTeam, awayTeam) {
+function computeMedian(values) {
+  const valid = values
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v >= 1.01)
+    .sort((a, b) => a - b);
+
+  if (valid.length === 0) return null;
+  const mid = Math.floor(valid.length / 2);
+  const raw =
+    valid.length % 2 === 0 ? (valid[mid - 1] + valid[mid]) / 2 : valid[mid];
+  return Number(raw.toFixed(2));
+}
+
+function extractH2HFromMarket(market, homeTeam, awayTeam) {
   if (!market || !Array.isArray(market.outcomes)) return null;
 
   let home = null;
@@ -146,7 +175,6 @@ function extractH2HOdds(market, homeTeam, awayTeam) {
     }
   }
 
-  // Fallback posisi standar jika nama tim sedikit berbeda
   if ((!home || !away) && market.outcomes.length >= 2) {
     const nonDraws = market.outcomes.filter(
       (o) => String(o.name || '').toLowerCase() !== 'draw'
@@ -163,12 +191,11 @@ function extractH2HOdds(market, homeTeam, awayTeam) {
   return { home, draw, away };
 }
 
-function extractTotalsOdds(market) {
+function extractTotalsFromMarket(market) {
   if (!market || !Array.isArray(market.outcomes) || market.outcomes.length === 0) {
     return null;
   }
 
-  // Prioritaskan line 2.5 bila tersedia
   const over25 = market.outcomes.find(
     (o) => String(o.name).toLowerCase() === 'over' && Number(o.point) === 2.5
   );
@@ -200,66 +227,181 @@ function extractTotalsOdds(market) {
   };
 }
 
-function deriveExtraMarketReferences(h2h) {
+function extractSpreadsFromMarket(market, homeTeam, awayTeam) {
+  if (!market || !Array.isArray(market.outcomes) || market.outcomes.length < 2) {
+    return null;
+  }
+
+  const homeOut =
+    market.outcomes.find(
+      (o) => String(o.name || '').toLowerCase() === String(homeTeam).toLowerCase()
+    ) || market.outcomes[0];
+  const awayOut =
+    market.outcomes.find(
+      (o) => String(o.name || '').toLowerCase() === String(awayTeam).toLowerCase()
+    ) || market.outcomes[1];
+
+  const homePrice = Number(homeOut?.price);
+  const awayPrice = Number(awayOut?.price);
+  const homePoint = Number(homeOut?.point);
+
+  if (!Number.isFinite(homePrice) || !Number.isFinite(awayPrice) || !Number.isFinite(homePoint)) {
+    return null;
+  }
+
+  return {
+    point: homePoint,
+    home: Number(homePrice.toFixed(2)),
+    away: Number(awayPrice.toFixed(2)),
+  };
+}
+
+/**
+ * Menghitung turunan odds matematis DC (1X, X2, 12) dan AH 0.0 (DNB) dari 1X2 live
+ * menggunakan normalisasi implied probability dengan margin sportsbook ~5%.
+ */
+export function deriveMarketsFromH2H(h2h) {
   if (!h2h?.home || !h2h?.draw || !h2h?.away) return null;
 
   const pHome = 1 / h2h.home;
   const pDraw = 1 / h2h.draw;
   const pAway = 1 / h2h.away;
-  const margin = pHome + pDraw + pAway;
+  const totalImplied = pHome + pDraw + pAway;
 
-  const fairHome = pHome / margin;
-  const fairDraw = pDraw / margin;
-  const fairAway = pAway / margin;
+  const fairHome = pHome / totalImplied;
+  const fairDraw = pDraw / totalImplied;
+  const fairAway = pAway / totalImplied;
 
-  const roundOdds = (prob) =>
-    Number(Math.max(1.03, (1 / Math.max(prob, 0.05)) * 0.96).toFixed(2));
+  // Margin sportsbook ~5% (overround = 1.05) -> offeredOdds = 1 / (fairProb * 1.05)
+  const SPORTSBOOK_OVERROUND = 1.05;
+  const toDerivedOdds = (fairProb) =>
+    Number(
+      Math.max(1.03, 1 / (Math.max(fairProb, 0.04) * SPORTSBOOK_OVERROUND)).toFixed(2)
+    );
+
+  const nonDrawSum = Math.max(fairHome + fairAway, 0.08);
 
   return {
-    doubleChance: {
-      '1X': roundOdds(fairHome + fairDraw),
-      X2: roundOdds(fairDraw + fairAway),
-      '12': roundOdds(fairHome + fairAway),
+    DC: {
+      '1X': toDerivedOdds(fairHome + fairDraw),
+      X2: toDerivedOdds(fairDraw + fairAway),
+      '12': toDerivedOdds(fairHome + fairAway),
     },
-    ah0: {
-      home: roundOdds(fairHome / Math.max(fairHome + fairAway, 0.1)),
-      away: roundOdds(fairAway / Math.max(fairHome + fairAway, 0.1)),
+    AH_0: {
+      home: toDerivedOdds(fairHome / nonDrawSum),
+      away: toDerivedOdds(fairAway / nonDrawSum),
     },
   };
 }
 
-function normalizeOddsEvent(rawEvent, leagueLabel, sportKey) {
-  const { dateWib, kickoffWib } = convertUtcToWib(rawEvent.commence_time);
+function summarizeBookmakersCompact(rawEvent) {
   const bookmakers = Array.isArray(rawEvent.bookmakers)
     ? [...rawEvent.bookmakers]
     : [];
 
-  // Urutkan bookmaker berdasarkan prioritas Pinnacle/1xBet/Bet365 + kelengkapan market
   bookmakers.sort((a, b) => {
     const prioDiff = getBookmakerPriority(a) - getBookmakerPriority(b);
     if (prioDiff !== 0) return prioDiff;
     return (b.markets?.length || 0) - (a.markets?.length || 0);
   });
 
-  let h2h = null;
-  let totals = null;
-  let chosenBookmaker = bookmakers[0]?.title || 'Market Consensus';
+  // Ambil daftar kandidat bookmaker (prioritas Pinnacle/1xBet/Bet365 lalu konsensus median)
+  const h2hSamples = [];
+  const totalsSamples = [];
+  const spreadsSamples = [];
 
   for (const bm of bookmakers) {
-    const h2hMarket = bm.markets?.find((m) => m.key === 'h2h');
-    const totalsMarket = bm.markets?.find((m) => m.key === 'totals');
+    const h2hM = bm.markets?.find((m) => m.key === 'h2h');
+    const totM = bm.markets?.find((m) => m.key === 'totals');
+    const sprM = bm.markets?.find((m) => m.key === 'spreads');
 
-    if (!h2h && h2hMarket) {
-      h2h = extractH2HOdds(h2hMarket, rawEvent.home_team, rawEvent.away_team);
-      if (h2h) chosenBookmaker = bm.title || bm.key;
+    if (h2hM) {
+      const parsed = extractH2HFromMarket(h2hM, rawEvent.home_team, rawEvent.away_team);
+      if (parsed) h2hSamples.push({ bm, ...parsed });
     }
-    if (!totals && totalsMarket) {
-      totals = extractTotalsOdds(totalsMarket);
+    if (totM) {
+      const parsed = extractTotalsFromMarket(totM);
+      if (parsed) totalsSamples.push({ bm, ...parsed });
     }
-    if (h2h && totals) break;
+    if (sprM) {
+      const parsed = extractSpreadsFromMarket(sprM, rawEvent.home_team, rawEvent.away_team);
+      if (parsed) spreadsSamples.push({ bm, ...parsed });
+    }
   }
 
-  const derived = deriveExtraMarketReferences(h2h);
+  // Pilih bookmaker prioritas utama jika tersedia, else median semua bookmaker
+  const topPriorityH2H = h2hSamples.find((s) => getBookmakerPriority(s.bm) < 99);
+  const h2h = topPriorityH2H
+    ? { home: topPriorityH2H.home, draw: topPriorityH2H.draw, away: topPriorityH2H.away }
+    : h2hSamples.length > 0
+      ? {
+          home: computeMedian(h2hSamples.map((s) => s.home)),
+          draw: computeMedian(h2hSamples.map((s) => s.draw)),
+          away: computeMedian(h2hSamples.map((s) => s.away)),
+        }
+      : null;
+
+  const preferredTotals = totalsSamples.find((s) => getBookmakerPriority(s.bm) < 99 && s.point === 2.5)
+    || totalsSamples.find((s) => s.point === 2.5)
+    || totalsSamples[0];
+
+  let totals = null;
+  if (preferredTotals) {
+    const samePointTotals = totalsSamples.filter((s) => s.point === preferredTotals.point);
+    totals = getBookmakerPriority(preferredTotals.bm) < 99
+      ? {
+          point: preferredTotals.point,
+          over: preferredTotals.over,
+          under: preferredTotals.under,
+        }
+      : {
+          point: preferredTotals.point,
+          over: computeMedian(samePointTotals.map((s) => s.over)),
+          under: computeMedian(samePointTotals.map((s) => s.under)),
+        };
+  }
+
+  const preferredSpread = spreadsSamples.find((s) => getBookmakerPriority(s.bm) < 99) || spreadsSamples[0];
+  let ah = null;
+  if (preferredSpread) {
+    const samePointSpreads = spreadsSamples.filter((s) => s.point === preferredSpread.point);
+    ah = getBookmakerPriority(preferredSpread.bm) < 99
+      ? {
+          point: preferredSpread.point,
+          home: preferredSpread.home,
+          away: preferredSpread.away,
+        }
+      : {
+          point: preferredSpread.point,
+          home: computeMedian(samePointSpreads.map((s) => s.home)),
+          away: computeMedian(samePointSpreads.map((s) => s.away)),
+        };
+  }
+
+  const chosenBookmaker =
+    topPriorityH2H?.bm?.title ||
+    bookmakers[0]?.title ||
+    'EU Market Median';
+
+  const derived = deriveMarketsFromH2H(h2h);
+
+  return {
+    bookmaker: chosenBookmaker,
+    odds: {
+      '1X2': h2h,
+      'O/U': totals,
+      AH: ah,
+      DC: derived?.DC || null,
+      AH_0: derived?.AH_0 || null,
+    },
+  };
+}
+
+function normalizeOddsEvent(rawEvent, leagueLabel, sportKey) {
+  const { dateWib, kickoffWib, dateLabelWib } = convertUtcToWib(
+    rawEvent.commence_time
+  );
+  const { bookmaker, odds } = summarizeBookmakersCompact(rawEvent);
 
   return {
     id: rawEvent.id,
@@ -267,16 +409,13 @@ function normalizeOddsEvent(rawEvent, leagueLabel, sportKey) {
     league: leagueLabel,
     commenceTimeUtc: rawEvent.commence_time,
     dateWib,
+    dateLabelWib,
     kickoffWib,
     homeTeam: rawEvent.home_team,
     awayTeam: rawEvent.away_team,
     match: `${rawEvent.home_team} vs ${rawEvent.away_team}`,
-    bookmaker: chosenBookmaker,
-    odds: {
-      h2h,
-      totals,
-      ...(derived ? { derived } : {}),
-    },
+    bookmaker,
+    odds,
   };
 }
 
@@ -284,7 +423,8 @@ function normalizeOddsEvent(rawEvent, leagueLabel, sportKey) {
  * Mengambil jadwal & odds 1 liga dari cache lokal 60 menit atau The Odds API.
  */
 async function fetchLeagueOddsWithCache(leagueConfig) {
-  const cached = await readCache(leagueConfig.sportKey);
+  const cacheKey = `${CACHE_KEY_PREFIX}${leagueConfig.sportKey}`;
+  const cached = await readCache(cacheKey);
   if (cached.hit && cached.data) {
     console.log(
       `[CACHE HIT] ${leagueConfig.sportKey} (sisa TTL ~${cached.remainingMinutes} menit)`
@@ -309,7 +449,7 @@ async function fetchLeagueOddsWithCache(leagueConfig) {
     leagueConfig.sportKey
   )}/odds/?apiKey=${encodeURIComponent(
     apiKey
-  )}&regions=eu&markets=h2h,totals&oddsFormat=decimal`;
+  )}&regions=eu&markets=h2h,totals,spreads&oddsFormat=decimal`;
 
   const response = await fetch(url);
   const remainingQuota = response.headers.get('x-requests-remaining');
@@ -323,12 +463,11 @@ async function fetchLeagueOddsWithCache(leagueConfig) {
       // Abaikan bila bukan JSON
     }
 
-    // Jika kompetisi sedang off-season / tidak aktif (404 UNKNOWN_SPORT), cache kosong sementara
     if (response.status === 404) {
       console.warn(
         `[The Odds API] Sport key "${leagueConfig.sportKey}" sedang tidak aktif/404 (${apiErrorMsg}).`
       );
-      await writeCache(leagueConfig.sportKey, {
+      await writeCache(cacheKey, {
         events: [],
         remainingQuota,
       });
@@ -353,7 +492,7 @@ async function fetchLeagueOddsWithCache(leagueConfig) {
       )
     : [];
 
-  await writeCache(leagueConfig.sportKey, {
+  await writeCache(cacheKey, {
     events: normalizedEvents,
     remainingQuota,
   });
@@ -366,9 +505,13 @@ async function fetchLeagueOddsWithCache(leagueConfig) {
 }
 
 /**
- * Mengambil seluruh jadwal & odds dari daftar liga lalu memfilter berdasarkan tanggal WIB.
+ * Mengambil seluruh jadwal & odds dari daftar liga lalu memfilter berdasarkan 1 atau multi tanggal WIB (`dates` / `date`).
  */
-export async function getMatchesByDateAndLeagues({ date, leagues = [] }) {
+export async function getMatchesByDateAndLeagues({
+  dates,
+  date,
+  leagues = [],
+}) {
   const resolvedConfigs = [];
   const seenKeys = new Set();
 
@@ -388,7 +531,25 @@ export async function getMatchesByDateAndLeagues({ date, leagues = [] }) {
     throw err;
   }
 
-  const targetDate = (date || getTodayWibDate()).trim();
+  const rawDates =
+    Array.isArray(dates) && dates.length > 0
+      ? dates
+      : date
+        ? [date]
+        : [getTodayWibDate()];
+
+  const targetDates = Array.from(
+    new Set(
+      rawDates
+        .map((d) => String(d || '').trim())
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    )
+  ).sort();
+
+  const finalDates =
+    targetDates.length > 0 ? targetDates : [getTodayWibDate()];
+  const targetDateSet = new Set(finalDates);
+
   const results = await Promise.all(
     resolvedConfigs.map((cfg) => fetchLeagueOddsWithCache(cfg))
   );
@@ -409,14 +570,13 @@ export async function getMatchesByDateAndLeagues({ date, leagues = [] }) {
   }
 
   const filteredMatches = allEvents
-    .filter((ev) => ev.dateWib === targetDate)
+    .filter((ev) => targetDateSet.has(ev.dateWib))
     .sort(
       (a, b) =>
         new Date(a.commenceTimeUtc).getTime() -
         new Date(b.commenceTimeUtc).getTime()
     );
 
-  // Kumpulkan tanggal terdekat yang memiliki jadwal di liga-liga terpilih
   const todayWib = getTodayWibDate();
   const uniqueDates = Array.from(
     new Set(allEvents.map((ev) => ev.dateWib).filter(Boolean))
@@ -428,7 +588,8 @@ export async function getMatchesByDateAndLeagues({ date, leagues = [] }) {
   ).slice(0, 8);
 
   return {
-    date: targetDate,
+    dates: finalDates,
+    date: finalDates[0],
     matches: filteredMatches,
     totalMatches: filteredMatches.length,
     totalUpcomingAcrossLeagues: allEvents.length,

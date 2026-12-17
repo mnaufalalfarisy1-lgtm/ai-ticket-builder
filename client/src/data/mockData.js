@@ -41,11 +41,74 @@ export const RISK_PROFILES = [
 
 export const MARKET_OPTIONS = [
   '1X2',
-  'Double Chance',
-  'AH 0.0',
   'Over/Under',
   'BTTS',
+  'AH',
+  'HDP',
+  'DC',
+  '12 + Total',
+  '1X2 + BTTS',
 ];
+
+export const MARKET_METADATA = {
+  '1X2': { label: '1X2', hint: 'Menang / Seri / Kalah (Live API)' },
+  'Over/Under': { label: 'Over/Under', hint: 'Total Gol Atas / Bawah (Live API)' },
+  BTTS: { label: 'BTTS', hint: 'Kedua Tim Mencetak Gol (Estimasi)' },
+  AH: { label: 'AH', hint: 'Asian Handicap 2 Arah (Live API)' },
+  HDP: { label: 'HDP', hint: 'European 3-Way Handicap (Estimasi)' },
+  DC: { label: 'DC', hint: 'Double Chance 1X / X2 / 12 (Estimasi)' },
+  '12 + Total': { label: '12 + Total', hint: 'Combo Menang/Kalah + Over/Under (Estimasi)' },
+  '1X2 + BTTS': { label: '1X2 + BTTS', hint: 'Combo Hasil + Kedua Tim Cetak Gol (Estimasi)' },
+};
+
+export function getNext7WibDates() {
+  const formatterIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const formatterLabel = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+
+  const now = Date.now();
+  const seen = new Set();
+  const days = [];
+
+  for (let offset = 0; days.length < 7 && offset < 10; offset += 1) {
+    const dt = new Date(now + offset * 24 * 60 * 60 * 1000);
+    const isoDate = formatterIso.format(dt);
+    if (seen.has(isoDate)) continue;
+    seen.add(isoDate);
+
+    const parts = formatterLabel.formatToParts(dt);
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+
+    const weekday = (map.weekday || '').replace(/\.$/, '');
+    const dayNum = map.day || '';
+    const monthShort = (map.month || '').replace(/\.$/, '');
+
+    days.push({
+      isoDate,
+      weekday,
+      dayNum,
+      monthShort,
+      chipLabel: `${weekday} ${dayNum}`,
+      fullLabel: `${weekday}, ${dayNum} ${monthShort}`,
+      isWeekend: /^(sab|min|sat|sun)/i.test(weekday),
+      isToday: days.length === 0,
+    });
+  }
+
+  return days;
+}
 
 export const QUICK_STAKES = [10000, 20000, 50000, 100000];
 

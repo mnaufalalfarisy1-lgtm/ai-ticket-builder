@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -5,6 +6,7 @@ import {
   CalendarSearch,
   Check,
   Clock,
+  CornerUpRight,
   Database,
   Layers,
   Loader2,
@@ -13,7 +15,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { LEAGUES, MARKET_OPTIONS, RISK_PROFILES } from '../data/mockData';
+import {
+  getNext7WibDates,
+  LEAGUES,
+  MARKET_METADATA,
+  MARKET_OPTIONS,
+  RISK_PROFILES,
+} from '../data/mockData';
 
 const PROFILE_META = {
   safe: {
@@ -42,28 +50,8 @@ const PROFILE_META = {
   },
 };
 
-function getOffsetDateString(daysOffset) {
-  const date = new Date();
-  date.setDate(date.getDate() + daysOffset);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function getNextWeekendDateString() {
-  const date = new Date();
-  const day = date.getDay();
-  const daysUntilSaturday = (6 - day + 7) % 7 || 7;
-  date.setDate(date.getDate() + daysUntilSaturday);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${d}`;
-}
-
 function formatDatePillLabel(isoDate) {
-  const parsed = new Date(`${isoDate}T00:00:00+07:00`);
+  const parsed = new Date(`${isoDate}T12:00:00+07:00`);
   if (Number.isNaN(parsed.getTime())) return isoDate;
   return new Intl.DateTimeFormat('id-ID', {
     weekday: 'short',
@@ -89,17 +77,63 @@ export default function AutoModePanel({
   onClearNotice,
 }) {
   const {
-    matchDate,
+    selectedDates,
     leagueMode,
     selectedLeagues,
     riskProfile,
     legCount,
-    preferredMarkets,
+    selectedMarkets,
+    includeCorners,
   } = config;
 
-  const todayStr = getOffsetDateString(0);
-  const tomorrowStr = getOffsetDateString(1);
-  const weekendStr = getNextWeekendDateString();
+  const [dateLimitHint, setDateLimitHint] = useState('');
+
+  const next7Dates = useMemo(() => getNext7WibDates(), []);
+  const todayIso = next7Dates[0]?.isoDate;
+  const weekendIsos = next7Dates
+    .filter((d) => d.isWeekend)
+    .slice(0, 4)
+    .map((d) => d.isoDate);
+
+  const handleToggleDate = (isoDate) => {
+    setDateLimitHint('');
+    const exists = selectedDates.includes(isoDate);
+
+    if (exists) {
+      if (selectedDates.length === 1) {
+        setDateLimitHint('Minimal 1 tanggal wajib dipilih.');
+        return;
+      }
+      onChangeConfig({
+        ...config,
+        selectedDates: selectedDates.filter((d) => d !== isoDate),
+      });
+      return;
+    }
+
+    if (selectedDates.length >= 4) {
+      setDateLimitHint('Maksimal 4 tanggal dapat dipilih sekaligus.');
+      return;
+    }
+
+    const next = [...selectedDates, isoDate].sort();
+    onChangeConfig({
+      ...config,
+      selectedDates: next,
+    });
+  };
+
+  const handleQuickToday = () => {
+    if (!todayIso) return;
+    setDateLimitHint('');
+    onChangeConfig({ ...config, selectedDates: [todayIso] });
+  };
+
+  const handleQuickWeekend = () => {
+    if (weekendIsos.length === 0) return;
+    setDateLimitHint('');
+    onChangeConfig({ ...config, selectedDates: weekendIsos });
+  };
 
   const handleLeagueModeChange = (mode) => {
     if (mode === leagueMode) return;
@@ -149,23 +183,40 @@ export default function AutoModePanel({
   };
 
   const handleToggleMarket = (market) => {
-    const exists = preferredMarkets.includes(market);
+    const exists = selectedMarkets.includes(market);
+    if (exists && selectedMarkets.length === 1) {
+      // Pertahankan minimal 1 market default aktif
+      return;
+    }
     const next = exists
-      ? preferredMarkets.filter((m) => m !== market)
-      : [...preferredMarkets, market];
-    onChangeConfig({ ...config, preferredMarkets: next });
+      ? selectedMarkets.filter((m) => m !== market)
+      : [...selectedMarkets, market];
+    onChangeConfig({ ...config, selectedMarkets: next });
+  };
+
+  const handleSelectAllMarkets = () => {
+    onChangeConfig({ ...config, selectedMarkets: [...MARKET_OPTIONS] });
   };
 
   const legNumbers = [3, 4, 5, 6, 7, 8, 9, 10];
   const hasEmptyNotice =
-    Array.isArray(emptyScheduleDates) && emptyScheduleDates.length >= 0 && autoError?.isNoMatch;
+    Array.isArray(emptyScheduleDates) &&
+    emptyScheduleDates.length >= 0 &&
+    autoError?.isNoMatch;
+
+  const isTodayQuickActive =
+    selectedDates.length === 1 && selectedDates[0] === todayIso;
+  const isWeekendQuickActive =
+    weekendIsos.length > 0 &&
+    selectedDates.length === weekendIsos.length &&
+    weekendIsos.every((d) => selectedDates.includes(d));
 
   return (
     <div className="space-y-4">
       {/* Subtle Remaining Quota & Live Schedule Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-          REAL SCHEDULE & ODDS • CACHE 60 MENIT AKTIF
+          MULTI-DATE SCHEDULE • BALANCED TAVILY CAPPING
         </span>
         {remainingQuota !== null && remainingQuota !== undefined && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#131614] px-2.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-zinc-300">
@@ -176,59 +227,93 @@ export default function AutoModePanel({
         )}
       </div>
 
-      {/* 1. Tanggal Pertandingan (WIB) */}
+      {/* 1. Multi-Date Chips 7 Hari Ke Depan (WIB) */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-[#D4FF00]" />
             <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
-              Jadwal Pertandingan
+              Pilih Tanggal Laga (1–4 Hari)
             </h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#181C19] px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
-            <Clock className="h-3 w-3 text-[#D4FF00]" />
-            WIB (UTC+7)
-          </span>
+
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#D4FF00]">
+              {selectedDates.length}/4 TANGGAL
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#181C19] px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+              <Clock className="h-3 w-3 text-[#D4FF00]" />
+              WIB
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="flex-1">
-            <input
-              type="date"
-              value={matchDate}
-              onChange={(e) =>
-                onChangeConfig({ ...config, matchDate: e.target.value })
-              }
-              className="w-full rounded-xl border border-white/[0.08] bg-[#181C19] px-3.5 py-2.5 font-mono text-sm font-semibold tabular-nums text-white outline-none transition focus:border-[#D4FF00]"
-              aria-label="Pilih tanggal pertandingan"
-            />
+        {/* 7-Day Interactive Date Chips */}
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+          {next7Dates.map((d) => {
+            const active = selectedDates.includes(d.isoDate);
+            return (
+              <button
+                key={d.isoDate}
+                type="button"
+                onClick={() => handleToggleDate(d.isoDate)}
+                aria-pressed={active}
+                className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition ${
+                  active
+                    ? 'border-[#D4FF00] bg-[#D4FF00]/15 text-[#D4FF00]'
+                    : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider opacity-80">
+                  {d.weekday}
+                </span>
+                <span className="mt-0.5 font-display text-xl font-black leading-none tabular-nums">
+                  {d.dayNum}
+                </span>
+                <span className="mt-0.5 font-mono text-[9px] uppercase tracking-wider opacity-70">
+                  {d.isToday ? 'Hari Ini' : d.monthShort}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Pintas Cepat: Hari Ini & Weekend (Sab-Min) */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleQuickToday}
+              className={`rounded-full border px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
+                isTodayQuickActive
+                  ? 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
+                  : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              Hari Ini
+            </button>
+            <button
+              type="button"
+              onClick={handleQuickWeekend}
+              className={`rounded-full border px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
+                isWeekendQuickActive
+                  ? 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
+                  : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              Weekend (Sab–Min)
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { label: 'Hari Ini', value: todayStr },
-              { label: 'Besok', value: tomorrowStr },
-              { label: 'Akhir Pekan', value: weekendStr },
-            ].map((preset) => {
-              const active = matchDate === preset.value;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() =>
-                    onChangeConfig({ ...config, matchDate: preset.value })
-                  }
-                  className={`rounded-full border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
-                    active
-                      ? 'border-[#D4FF00] bg-[#D4FF00]/10 text-[#D4FF00]'
-                      : 'border-white/[0.08] bg-[#181C19] text-zinc-400 hover:border-white/20 hover:text-white'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
+          {dateLimitHint ? (
+            <span className="font-mono text-[10px] font-semibold text-[#FF5A1F]">
+              {dateLimitHint}
+            </span>
+          ) : (
+            <span className="font-mono text-[10px] text-zinc-500">
+              Terpilih: {selectedDates.map((d) => formatDatePillLabel(d)).join(' • ')}
+            </span>
+          )}
         </div>
       </section>
 
@@ -320,10 +405,10 @@ export default function AutoModePanel({
           })}
         </div>
 
-        {/* Tombol Sekunder: Cek Jadwal Tersedia (Hemat Kuota) */}
+        {/* Tombol Sekunder: Cek Jadwal Tersedia */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3.5">
           <span className="text-[11px] text-zinc-400">
-            Ingin intip laga & odds pasar real sebelum generate tiket?
+            Ingin intip laga & odds pasar real lintas tanggal terpilih sebelum generate?
           </span>
           <button
             type="button"
@@ -357,7 +442,7 @@ export default function AutoModePanel({
                 <div>
                   <p className="font-semibold text-[#FF5A1F]">
                     {autoError?.message ||
-                      `Tidak ada pertandingan pada ${matchDate} WIB untuk liga yang dipilih.`}
+                      `Tidak ada pertandingan pada tanggal pilihan (${selectedDates.join(', ')}) WIB untuk liga tersebut.`}
                   </p>
                   {emptyScheduleDates?.length > 0 ? (
                     <p className="mt-1 text-[11px] text-zinc-300">
@@ -401,7 +486,7 @@ export default function AutoModePanel({
           </div>
         )}
 
-        {/* Error API Umum (Selain Empty Schedule) */}
+        {/* Error API Umum */}
         {autoError && !autoError.isNoMatch && (
           <div
             role="alert"
@@ -429,60 +514,70 @@ export default function AutoModePanel({
           <div className="mt-3.5 rounded-xl border border-white/[0.08] bg-[#0A0C0B] p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
-                Jadwal Ditemukan • {matchDate} WIB ({previewMatches.length} Laga)
+                Jadwal Ditemukan • {previewMatches.length} Laga ({selectedDates.length} Hari)
               </span>
               <span className="font-mono text-[10px] text-zinc-500">
-                1X2 & O/U
+                1X2 • O/U • AH
               </span>
             </div>
-            <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
-              {previewMatches.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#181C19] px-2.5 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-400">
-                      <span className="font-display text-[11px] font-bold uppercase text-zinc-300">
-                        {m.league}
-                      </span>
-                      <span>•</span>
-                      <span className="tabular-nums text-[#D4FF00]">
-                        {m.kickoffWib}
-                      </span>
-                      {m.bookmaker && (
-                        <>
-                          <span>•</span>
-                          <span className="text-zinc-500">{m.bookmaker}</span>
-                        </>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+              {previewMatches.map((m) => {
+                const h2h = m.odds?.['1X2'] || m.odds?.h2h;
+                const totals = m.odds?.['O/U'] || m.odds?.totals;
+                const ah = m.odds?.AH;
+
+                return (
+                  <div
+                    key={m.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#181C19] px-2.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+                        <span className="font-display text-[11px] font-bold uppercase text-zinc-300">
+                          {m.league}
+                        </span>
+                        <span>•</span>
+                        <span className="tabular-nums text-[#D4FF00]">
+                          {m.dateLabelWib || formatDatePillLabel(m.dateWib)} • {m.kickoffWib}
+                        </span>
+                        {m.bookmaker && (
+                          <>
+                            <span>•</span>
+                            <span className="text-zinc-500">{m.bookmaker}</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="truncate font-semibold text-white">
+                        {m.match}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                      {h2h && (
+                        <span className="rounded border border-white/10 bg-[#0A0C0B] px-2 py-1 text-zinc-200">
+                          1:{h2h.home ?? '-'} X:{h2h.draw ?? '-'} 2:{h2h.away ?? '-'}
+                        </span>
+                      )}
+                      {totals && (
+                        <span className="rounded border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2 py-1 text-[#D4FF00]">
+                          O{totals.point}:{totals.over ?? '-'}
+                        </span>
+                      )}
+                      {ah && (
+                        <span className="rounded border border-white/10 bg-[#0A0C0B] px-2 py-1 text-zinc-300">
+                          AH({ah.point > 0 ? `+${ah.point}` : ah.point}):{ah.home}
+                        </span>
                       )}
                     </div>
-                    <div className="truncate font-semibold text-white">
-                      {m.match}
-                    </div>
                   </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums">
-                    {m.odds?.h2h && (
-                      <span className="rounded border border-white/10 bg-[#0A0C0B] px-2 py-1 text-zinc-200">
-                        1:{m.odds.h2h.home ?? '-'} X:{m.odds.h2h.draw ?? '-'} 2:
-                        {m.odds.h2h.away ?? '-'}
-                      </span>
-                    )}
-                    {m.odds?.totals && (
-                      <span className="rounded border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2 py-1 text-[#D4FF00]">
-                        O{m.odds.totals.point}:{m.odds.totals.over ?? '-'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
       </section>
 
-      {/* 3. Kartu Profil Risiko (Athletic Stat Card 01 / 02 / 03) */}
+      {/* 3. Kartu Profil Risiko */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
@@ -560,11 +655,11 @@ export default function AutoModePanel({
         </div>
       </section>
 
-      {/* 4. Jumlah Leg (3-10) & Filter Market */}
+      {/* 4. Jumlah Leg (3-10) & Perluasan Market + Toggle Corners Opsional */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#131614] p-4 sm:p-5">
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Slider Jumlah Leg */}
-          <div>
+          <div className="lg:col-span-5">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Layers className="h-4 w-4 text-[#D4FF00]" />
@@ -611,35 +706,37 @@ export default function AutoModePanel({
             </div>
           </div>
 
-          {/* Filter Market */}
-          <div>
-            <div className="mb-3 flex items-center justify-between">
+          {/* Filter Market Default (8 Market Aktif Default) + Opsional Corners */}
+          <div className="lg:col-span-7">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="font-display text-base font-extrabold uppercase tracking-tight text-white">
-                Filter Market
+                Cakupan Market Parlay ({selectedMarkets.length}/{MARKET_OPTIONS.length})
               </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeConfig({ ...config, preferredMarkets: [] })
-                }
-                className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 transition hover:text-[#D4FF00]"
-              >
-                {preferredMarkets.length === 0 ? 'ALL ACTIVE' : 'RESET FILTER'}
-              </button>
+              {selectedMarkets.length < MARKET_OPTIONS.length && (
+                <button
+                  type="button"
+                  onClick={handleSelectAllMarkets}
+                  className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D4FF00] hover:underline"
+                >
+                  AKTIFKAN SEMUA
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {MARKET_OPTIONS.map((market) => {
-                const active = preferredMarkets.includes(market);
+                const active = selectedMarkets.includes(market);
+                const meta = MARKET_METADATA[market];
                 return (
                   <button
                     key={market}
                     type="button"
+                    title={meta?.hint || market}
                     onClick={() => handleToggleMarket(market)}
                     className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                       active
                         ? 'border-[#D4FF00] bg-[#D4FF00]/10 text-[#D4FF00]'
-                        : 'border-white/[0.08] bg-[#181C19] text-zinc-300 hover:border-white/20 hover:text-white'
+                        : 'border-white/[0.08] bg-[#181C19] text-zinc-400 hover:border-white/20 hover:text-white'
                     }`}
                   >
                     {market}
@@ -648,11 +745,50 @@ export default function AutoModePanel({
               })}
             </div>
 
-            <p className="mt-2.5 text-[11px] text-zinc-400">
-              {preferredMarkets.length === 0
-                ? 'Seluruh market diaktifkan untuk mencari +EV optimal.'
-                : `Prioritas market: ${preferredMarkets.join(' • ')}`}
-            </p>
+            {/* Toggle Opsional Terpisah: Corners */}
+            <div className="mt-3.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#181C19] px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <CornerUpRight
+                  className={`h-4 w-4 shrink-0 ${
+                    includeCorners ? 'text-[#D4FF00]' : 'text-zinc-500'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white">
+                    Corners (Semua Market Corner)
+                  </div>
+                  <div className="truncate text-[10px] text-zinc-400">
+                    Over/Under Corners, Corner 1X2 & Corner Handicap (EST • 0 ekstra credit)
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeCorners}
+                onClick={() =>
+                  onChangeConfig({
+                    ...config,
+                    includeCorners: !includeCorners,
+                  })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition ${
+                  includeCorners
+                    ? 'border-[#D4FF00] bg-[#D4FF00]'
+                    : 'border-white/15 bg-[#0A0C0B]'
+                }`}
+                aria-label="Aktifkan Market Corners"
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full transition ${
+                    includeCorners
+                      ? 'translate-x-5.5 bg-[#0A0C0B]'
+                      : 'translate-x-1 bg-zinc-400'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </div>
       </section>

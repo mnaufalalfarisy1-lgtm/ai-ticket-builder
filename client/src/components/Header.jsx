@@ -8,18 +8,14 @@ export default function Header({
   totalLeaguesCount,
   totalPoolCount,
   activeLegsCount,
-  serverStatus = 'waking',
-  onWakeServer,
   onResetNewTicket,
 }) {
-  const isServerReady = serverStatus === 'ready';
-
   return (
     <>
       {/* Top Navbar (Sticky) */}
       <nav className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#0A0C0B]/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-          {/* Brand + Engine Status */}
+          {/* Brand + Real Football Engine Badge */}
           <div className="flex items-center gap-3 sm:gap-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#D4FF00] text-[#0A0C0B]">
@@ -37,44 +33,26 @@ export default function Header({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onWakeServer}
-              title={
-                isServerReady
-                  ? 'Backend engine aktif dan siap digunakan'
-                  : 'Membangunkan server Render (~30-50 detik)... Klik untuk cek ulang'
-              }
-              className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#131614] px-2.5 py-1 transition hover:border-white/25"
-            >
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#131614] px-2.5 py-1">
               <span className="relative flex h-2 w-2">
-                <span
-                  className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                    isServerReady ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                />
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    isServerReady
-                      ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                      : 'bg-amber-400 shadow-[0_0_8px_#fbbf24]'
-                  }`}
-                />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#D4FF00] opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#D4FF00] shadow-[0_0_8px_#D4FF00]" />
               </span>
-              <span
-                className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
-                  isServerReady ? 'text-emerald-300' : 'text-amber-300'
-                }`}
-              >
-                {isServerReady ? 'ENGINE READY' : 'WAKING SERVER...'}
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
+                <span className="hidden sm:inline">REAL FOOTBALL ENGINE</span>
+                <span className="sm:hidden">LIVE ENGINE</span>
               </span>
-            </button>
+            </div>
           </div>
 
           {/* Shortcut Reset / New Ticket */}
           <div className="flex items-center gap-2.5">
             <span className="hidden font-mono text-[11px] tabular-nums text-zinc-400 md:inline">
-              SLIP: <strong className="text-white">{String(activeLegsCount).padStart(2, '0')}</strong> LEG
+              SLIP:{' '}
+              <strong className="text-white">
+                {String(activeLegsCount).padStart(2, '0')}
+              </strong>{' '}
+              LEG
             </span>
 
             <button
@@ -124,7 +102,9 @@ export default function Header({
                 Liga Aktif
               </div>
               <div className="mt-0.5 flex items-baseline gap-1 font-mono text-base font-bold tabular-nums text-white sm:text-lg">
-                <span>{String(selectedLeaguesCount || totalLeaguesCount).padStart(2, '0')}</span>
+                <span>
+                  {String(selectedLeaguesCount || totalLeaguesCount).padStart(2, '0')}
+                </span>
                 <span className="text-xs font-medium text-zinc-500">
                   /{String(totalLeaguesCount).padStart(2, '0')}
                 </span>

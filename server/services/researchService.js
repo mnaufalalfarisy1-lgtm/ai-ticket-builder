@@ -12,6 +12,7 @@ const RESEARCH_CACHE_DIR = process.env.VERCEL
   : path.resolve(__dirname, '../.cache/research');
 const RESEARCH_TTL_MS = 4 * 60 * 60 * 1000; // 4 jam (240 menit)
 const TAVILY_ENDPOINT = 'https://api.tavily.com/search';
+const SWEET_SPOT_CHAR_LIMIT = 1400; // Sweet spot 1.200–1.500 karakter per laga
 
 const wibDateFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Jakarta',
@@ -48,23 +49,24 @@ function formatMonthYearEn(dateStr) {
   }).format(parsed);
 }
 
-function getResearchCachePath(matchName, dateWib) {
+function getResearchCachePath(matchName, dateWib, includeCorners = false) {
   const slug = slugifyMatch(matchName);
   const safeDate = String(dateWib || getTodayWibDate()).replace(
     /[^0-9-]/g,
     ''
   );
-  return path.join(RESEARCH_CACHE_DIR, `${slug}_${safeDate}.json`);
+  const suffix = includeCorners ? '_corners' : '';
+  return path.join(RESEARCH_CACHE_DIR, `${slug}_${safeDate}${suffix}.json`);
 }
 
 function ensureResearchCacheDir() {
   mkdirSync(RESEARCH_CACHE_DIR, { recursive: true });
 }
 
-async function readResearchCache(matchName, dateWib) {
+async function readResearchCache(matchName, dateWib, includeCorners = false) {
   try {
     ensureResearchCacheDir();
-    const filePath = getResearchCachePath(matchName, dateWib);
+    const filePath = getResearchCachePath(matchName, dateWib, includeCorners);
     const raw = await readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw);
 
@@ -87,16 +89,22 @@ async function readResearchCache(matchName, dateWib) {
   }
 }
 
-async function writeResearchCache(matchName, dateWib, data) {
+async function writeResearchCache(
+  matchName,
+  dateWib,
+  data,
+  includeCorners = false
+) {
   try {
     ensureResearchCacheDir();
-    const filePath = getResearchCachePath(matchName, dateWib);
+    const filePath = getResearchCachePath(matchName, dateWib, includeCorners);
     await writeFile(
       filePath,
       JSON.stringify(
         {
           match: matchName,
           dateWib,
+          includeCorners,
           fetchedAt: Date.now(),
           expiresAt: Date.now() + RESEARCH_TTL_MS,
           data,
@@ -114,7 +122,7 @@ async function writeResearchCache(matchName, dateWib, data) {
   }
 }
 
-function buildResearchQuery(matchObj) {
+function buildResearchQuery(matchObj, includeCorners = false) {
   const rawMatch =
     typeof matchObj === 'string'
       ? matchObj
@@ -138,10 +146,14 @@ function buildResearchQuery(matchObj) {
     }
   }
 
-  const query =
+  let query =
     homeTeam && awayTeam
-      ? `${homeTeam} vs ${awayTeam} ${monthYear} injury news predicted lineup form xG preview`
-      : `${rawMatch} ${monthYear} injury news lineup xG stats preview`;
+      ? `${homeTeam} vs ${awayTeam} ${monthYear} injury news predicted lineup form xG BTTS preview`
+      : `${rawMatch} ${monthYear} injury news lineup form xG BTTS preview`;
+
+  if (includeCorners) {
+    query = `${query} corners average stats`;
+  }
 
   return {
     matchName: rawMatch || `${homeTeam} vs ${awayTeam}`,
@@ -150,37 +162,57 @@ function buildResearchQuery(matchObj) {
   };
 }
 
-function formatSummaryText(matchName, query, tavilyPayload) {
-  const answer = String(tavilyPayload?.answer || '').trim();
+function cleanNoise(text) {
+  return String(text || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Sweet spot pemangkasan: pertahankan `answer` Tavily secara utuh,
+ * lalu tambahkan potongan bersih 2–3 artikel teratas hingga batas 1.200–1.500 karakter.
+ */
+export function formatSweetSpotSummary(matchName, dateWib, tavilyPayload) {
+  const answer = cleanNoise(tavilyPayload?.answer || '');
   const results = Array.isArray(tavilyPayload?.results)
     ? tavilyPayload.results
     : [];
 
-  const snippetsText = results
-    .slice(0, 4)
-    .map((r, idx) => {
-      const cleanSnippet = String(r?.content || '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 320);
-      return `  [${idx + 1}] ${r?.title || 'Source'}: ${cleanSnippet}`;
-    })
-    .join('\n');
+  const header = `Match: ${matchName} (${dateWib})`;
+  const answerBlock = answer ? `Ringkasan: ${answer}` : '';
 
-  return [
-    `Match: ${matchName}`,
-    `Query: ${query}`,
-    answer ? `Ringkasan Tavily: ${answer}` : null,
-    snippetsText ? `Cuplikan Berita/Statistik:\n${snippetsText}` : null,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  let currentText = [header, answerBlock].filter(Boolean).join('\n');
+  let remainingBudget = Math.max(0, SWEET_SPOT_CHAR_LIMIT - currentText.length);
+
+  const snippetLines = [];
+  for (const [idx, art] of results.slice(0, 3).entries()) {
+    if (remainingBudget < 80) break;
+    const cleanTitle = cleanNoise(art?.title || 'Artikel').slice(0, 70);
+    const cleanBody = cleanNoise(art?.content || '');
+    if (!cleanBody) continue;
+
+    const prefix = `  [${idx + 1}] ${cleanTitle}: `;
+    const sliceLimit = Math.max(0, remainingBudget - prefix.length - 4);
+    if (sliceLimit < 50) break;
+
+    const snippet = cleanBody.slice(0, sliceLimit);
+    const line = `${prefix}${snippet}`;
+    snippetLines.push(line);
+    remainingBudget -= line.length + 1;
+  }
+
+  if (snippetLines.length > 0) {
+    currentText = `${currentText}\nSumber Artikel:\n${snippetLines.join('\n')}`;
+  }
+
+  return currentText;
 }
 
 /**
  * Meriset 1 pertandingan via Tavily Search API dengan persistent cache 4 jam.
  */
-export async function researchMatch(matchObj) {
+export async function researchMatch(matchObj, { includeCorners = false } = {}) {
   const apiKey = process.env.TAVILY_API_KEY?.trim();
   if (!apiKey) {
     const err = new Error(
@@ -190,15 +222,18 @@ export async function researchMatch(matchObj) {
     throw err;
   }
 
-  const { matchName, dateWib, query } = buildResearchQuery(matchObj);
+  const { matchName, dateWib, query } = buildResearchQuery(
+    matchObj,
+    includeCorners
+  );
   if (!matchName) {
     throw new Error('Nama pertandingan kosong untuk riset Tavily.');
   }
 
-  const cached = await readResearchCache(matchName, dateWib);
+  const cached = await readResearchCache(matchName, dateWib, includeCorners);
   if (cached.hit && cached.data) {
     console.log(
-      `[RESEARCH CACHE HIT] ${matchName} (${dateWib}, sisa TTL ~${cached.remainingMinutes} menit)`
+      `[RESEARCH CACHE HIT] ${matchName}${includeCorners ? ' (+corners)' : ''} (${dateWib}, sisa TTL ~${cached.remainingMinutes} menit)`
     );
     return {
       ...cached.data,
@@ -226,7 +261,8 @@ export async function researchMatch(matchObj) {
     let errText = `Tavily API error HTTP ${response.status}`;
     try {
       const errJson = await response.json();
-      errText = errJson?.detail?.error || errJson?.error || errJson?.message || errText;
+      errText =
+        errJson?.detail?.error || errJson?.error || errJson?.message || errText;
     } catch {
       // Abaikan bila bukan JSON
     }
@@ -255,13 +291,14 @@ export async function researchMatch(matchObj) {
   const structured = {
     match: matchName,
     dateWib,
+    includeCorners,
     query,
-    answer: String(payload?.answer || '').trim(),
+    answer: cleanNoise(payload?.answer || ''),
     sources,
-    summaryText: formatSummaryText(matchName, query, payload),
+    summaryText: formatSweetSpotSummary(matchName, dateWib, payload),
   };
 
-  await writeResearchCache(matchName, dateWib, structured);
+  await writeResearchCache(matchName, dateWib, structured, includeCorners);
 
   return {
     ...structured,
@@ -273,7 +310,11 @@ export async function researchMatch(matchObj) {
  * Meriset maksimal 10 pertandingan kandidat dengan batas concurrency maksimal 3 request paralel.
  * Anti-Halusinasi: melempar error jika TAVILY_API_KEY kosong atau seluruh panggilan Tavily gagal.
  */
-export async function researchMatchesBatch(matches = [], maxMatches = 10) {
+export async function researchMatchesBatch(
+  matches = [],
+  maxMatches = 10,
+  { includeCorners = false } = {}
+) {
   const apiKey = process.env.TAVILY_API_KEY?.trim();
   if (!apiKey) {
     const err = new Error(
@@ -305,7 +346,7 @@ export async function researchMatchesBatch(matches = [], maxMatches = 10) {
       const item = targets[currentIdx];
 
       try {
-        results[currentIdx] = await researchMatch(item);
+        results[currentIdx] = await researchMatch(item, { includeCorners });
       } catch (err) {
         console.error(
           `[Tavily Error] Gagal riset "${typeof item === 'string' ? item : item?.match}":`,
