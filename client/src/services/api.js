@@ -7,9 +7,12 @@ const JPEG_QUALITY = 0.8;
 
 /**
  * Mengubah File/Blob atau data-URL gambar menjadi Base64 JPEG ringan
- * (resize otomatis jika lebar > 1200px, kualitas JPEG 0.8 agar aman < 4.5MB di Vercel).
+ * (default: max 1200px, kualitas 0.8; FC 26: max 1080px, kualitas 0.72 agar aman < 4.5MB di Vercel).
  */
-export async function compressImageToBase64(screenshotItem) {
+export async function compressImageToBase64(
+  screenshotItem,
+  { maxWidth = MAX_IMAGE_WIDTH, quality = JPEG_QUALITY } = {}
+) {
   const sourceUrl = screenshotItem?.file
     ? URL.createObjectURL(screenshotItem.file)
     : screenshotItem?.previewUrl;
@@ -29,15 +32,15 @@ export async function compressImageToBase64(screenshotItem) {
       imageEl.src = sourceUrl;
     });
 
-    const naturalWidth = img.naturalWidth || img.width || 1200;
+    const naturalWidth = img.naturalWidth || img.width || maxWidth;
     const naturalHeight = img.naturalHeight || img.height || 800;
 
     let targetWidth = naturalWidth;
     let targetHeight = naturalHeight;
 
-    if (naturalWidth > MAX_IMAGE_WIDTH) {
-      const ratio = MAX_IMAGE_WIDTH / naturalWidth;
-      targetWidth = MAX_IMAGE_WIDTH;
+    if (naturalWidth > maxWidth) {
+      const ratio = maxWidth / naturalWidth;
+      targetWidth = maxWidth;
       targetHeight = Math.max(1, Math.round(naturalHeight * ratio));
     }
 
@@ -54,12 +57,13 @@ export async function compressImageToBase64(screenshotItem) {
     ctx.fillRect(0, 0, targetWidth, targetHeight);
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
     const base64 = dataUrl.split(',')[1] || '';
 
     return {
       mimeType: 'image/jpeg',
       base64,
+      byteLength: base64.length,
     };
   } finally {
     if (shouldRevoke) {
@@ -242,4 +246,99 @@ export async function generateAutoTicket({
   }
 
   return data;
+}
+
+// =========================================================================
+// FC 26 SIMULASI (CPU vs CPU) API HELPERS
+// =========================================================================
+
+export async function extractFc26Matches({
+  screenshots = [],
+  rawText = '',
+}) {
+  const limitedShots = Array.isArray(screenshots) ? screenshots.slice(0, 8) : [];
+  const compressedImages = await Promise.all(
+    limitedShots.map(async (shot) => {
+      if (shot?.compressed?.base64) {
+        return {
+          mimeType: shot.compressed.mimeType || 'image/jpeg',
+          base64: shot.compressed.base64,
+        };
+      }
+      const res = await compressImageToBase64(shot, {
+        maxWidth: 1080,
+        quality: 0.72,
+      });
+      return { mimeType: res.mimeType, base64: res.base64 };
+    })
+  );
+
+  const data = await requestJson('/api/fc26/extract', {
+    method: 'POST',
+    body: JSON.stringify({
+      images: compressedImages,
+      rawText,
+    }),
+  });
+
+  return Array.isArray(data?.matches)
+    ? data.matches
+    : Array.isArray(data)
+      ? data
+      : [];
+}
+
+export async function analyzeFc26Parlay({
+  matches = [],
+  matchFormat = 'Club / League (Standard)',
+  riskProfile = 'balanced',
+  legCount = 3,
+  targetOdds = '',
+  selectedMarkets = [],
+}) {
+  const data = await requestJson('/api/fc26/analyze', {
+    method: 'POST',
+    body: JSON.stringify({
+      matches,
+      matchFormat,
+      riskProfile,
+      legCount,
+      targetOdds,
+      selectedMarkets,
+    }),
+  });
+
+  if (!data || !Array.isArray(data.legs)) {
+    throw new Error('Format respons /api/fc26/analyze tidak valid.');
+  }
+
+  return data;
+}
+
+export async function swapFc26Leg({
+  rejectedLeg,
+  currentLegs = [],
+  availableMatches = [],
+  matchFormat = 'Club / League (Standard)',
+  riskProfile = 'balanced',
+  selectedMarkets = [],
+}) {
+  const data = await requestJson('/api/fc26/swap-leg', {
+    method: 'POST',
+    body: JSON.stringify({
+      rejectedLeg,
+      currentLegs,
+      availableMatches,
+      matchFormat,
+      riskProfile,
+      selectedMarkets,
+    }),
+  });
+
+  const leg = data?.leg || data;
+  if (!leg || !leg.match) {
+    throw new Error('Format respons /api/fc26/swap-leg tidak valid.');
+  }
+
+  return leg;
 }

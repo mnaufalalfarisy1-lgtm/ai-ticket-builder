@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, Layers, Loader2, RotateCcw, ShieldAlert, Ticket } from 'lucide-react';
+import { ArrowRight, Copy, Cpu, Layers, Loader2, RotateCcw, ShieldAlert, Ticket } from 'lucide-react';
 import { QUICK_STAKES, RISK_PROFILES } from '../data/mockData';
 import LegCard from './LegCard';
 
@@ -11,7 +11,16 @@ function formatRupiah(amount) {
   }).format(Math.round(amount));
 }
 
-function getProfileBadgeStyle(profileId) {
+function getProfileBadgeStyle(profileId, isFc26) {
+  if (isFc26) {
+    if (profileId === 'safe') {
+      return 'border-[#00F0FF]/40 bg-[#00F0FF]/10 text-[#00F0FF]';
+    }
+    if (profileId === 'balanced') {
+      return 'border-[#A855F7]/50 bg-[#A855F7]/15 text-[#c084fc]';
+    }
+    return 'border-[#FF5A1F]/50 bg-[#FF5A1F]/15 text-[#FF5A1F]';
+  }
   if (profileId === 'safe') {
     return 'border-[#D4FF00]/40 bg-[#D4FF00]/10 text-[#D4FF00]';
   }
@@ -22,6 +31,7 @@ function getProfileBadgeStyle(profileId) {
 }
 
 export default function BetSlip({
+  mode = 'real',
   legs,
   riskProfile,
   riskManagement = '',
@@ -37,6 +47,7 @@ export default function BetSlip({
   onQuickGenerate,
   isLoading,
 }) {
+  const isFc26 = mode === 'fc26';
   const activeProfile =
     RISK_PROFILES.find((r) => r.id === riskProfile) || RISK_PROFILES[1];
 
@@ -71,17 +82,28 @@ export default function BetSlip({
       <div className="border-b border-white/[0.08] bg-[#0A0C0B]/90 px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#D4FF00]/15 text-[#D4FF00]">
-              <Ticket className="h-4 w-4" />
+            <div
+              className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                isFc26
+                  ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                  : 'bg-[#D4FF00]/15 text-[#D4FF00]'
+              }`}
+            >
+              {isFc26 ? (
+                <Cpu className="h-4 w-4" />
+              ) : (
+                <Ticket className="h-4 w-4" />
+              )}
             </div>
             <div>
               <h2 className="font-display text-lg font-extrabold uppercase leading-none tracking-tight text-white">
-                LIVE BET SLIP
+                {isFc26 ? 'FC 26 CPU SLIP' : 'LIVE BET SLIP'}
               </h2>
               <div className="mt-1 flex items-center gap-2">
                 <span
                   className={`rounded-full border px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${getProfileBadgeStyle(
-                    riskProfile
+                    riskProfile,
+                    isFc26
                   )}`}
                 >
                   {activeProfile.label}
@@ -98,7 +120,11 @@ export default function BetSlip({
 
           {/* Countdown Timer Style Leg Counter Box */}
           <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0A0C0B] px-3 py-1.5">
-            <span className="font-mono text-lg font-bold leading-none tabular-nums text-[#D4FF00]">
+            <span
+              className={`font-mono text-lg font-bold leading-none tabular-nums ${
+                isFc26 ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+              }`}
+            >
               {String(legs.length).padStart(2, '0')}
             </span>
             <span className="font-display text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -113,7 +139,13 @@ export default function BetSlip({
         {isLoading ? (
           <div className="space-y-2.5">
             {loadingMessage && (
-              <div className="flex items-center gap-2 rounded-xl border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-3 py-2 text-xs font-medium text-[#D4FF00]">
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                  isFc26
+                    ? 'border-[#00F0FF]/35 bg-[#00F0FF]/10 text-[#00F0FF]'
+                    : 'border-[#D4FF00]/30 bg-[#D4FF00]/10 text-[#D4FF00]'
+                }`}
+              >
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                 <span>{loadingMessage}</span>
               </div>
@@ -138,15 +170,19 @@ export default function BetSlip({
         ) : legs.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-[#181C19]/50 px-4 py-10 text-center">
             <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#0A0C0B]">
-              <Layers className="h-4 w-4 text-[#D4FF00]" />
+              <Layers
+                className={`h-4 w-4 ${isFc26 ? 'text-[#00F0FF]' : 'text-[#D4FF00]'}`}
+              />
             </div>
             <p className="font-display text-lg font-extrabold uppercase tracking-tight text-white">
-              Bet Slip Kosong
+              {isFc26 ? 'Slip FC 26 Kosong' : 'Bet Slip Kosong'}
             </p>
-            <p className="mt-1 max-w-[230px] text-xs leading-relaxed text-zinc-400">
-              Atur parameter di Mode Auto atau ekstrak match dari screenshot di Mode Manual.
+            <p className="mt-1 max-w-[240px] text-xs leading-relaxed text-zinc-400">
+              {isFc26
+                ? 'Upload screenshot jadwal/odds + H2H & 5 laga terakhir di workspace FC 26 untuk menyusun tiket CPU vs CPU.'
+                : 'Atur parameter di Mode Auto atau ekstrak match dari screenshot di Mode Manual.'}
             </p>
-            {onQuickGenerate && (
+            {!isFc26 && onQuickGenerate && (
               <button
                 type="button"
                 onClick={onQuickGenerate}
@@ -165,6 +201,7 @@ export default function BetSlip({
               key={leg.id}
               leg={leg}
               index={idx}
+              mode={mode}
               isSwapping={swappingLegId === leg.id}
               onUpdateOdds={onUpdateLegOdds}
               onSwapLeg={onSwapLeg}
@@ -195,7 +232,9 @@ export default function BetSlip({
                     onClick={() => onChangeStake(preset)}
                     className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums transition ${
                       active
-                        ? 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
+                        ? isFc26
+                          ? 'border-[#00F0FF] bg-[#00F0FF] text-[#0A0C0B]'
+                          : 'border-[#D4FF00] bg-[#D4FF00] text-[#0A0C0B]'
                         : 'border-white/10 bg-[#181C19] text-zinc-300 hover:border-white/25 hover:text-white'
                     }`}
                   >
@@ -206,7 +245,13 @@ export default function BetSlip({
             </div>
           </div>
 
-          <div className="flex items-center rounded-xl border border-white/10 bg-[#181C19] px-3 py-2 focus-within:border-[#D4FF00]">
+          <div
+            className={`flex items-center rounded-xl border border-white/10 bg-[#181C19] px-3 py-2 ${
+              isFc26
+                ? 'focus-within:border-[#00F0FF]'
+                : 'focus-within:border-[#D4FF00]'
+            }`}
+          >
             <span className="mr-2 font-mono text-xs font-bold text-zinc-500">
               Rp
             </span>
@@ -225,8 +270,14 @@ export default function BetSlip({
           </div>
         </div>
 
-        {/* Kartu Highlight #D4FF00 (Volt Lime Block) */}
-        <div className="mb-3 rounded-xl bg-[#D4FF00] p-3.5 text-[#0A0C0B]">
+        {/* Kartu Highlight Block (#D4FF00 untuk Real Football, Cyan/Violet untuk FC 26) */}
+        <div
+          className={`mb-3 rounded-xl p-3.5 text-[#0A0C0B] ${
+            isFc26
+              ? 'bg-gradient-to-r from-[#00F0FF] to-[#8B5CF6]'
+              : 'bg-[#D4FF00]'
+          }`}
+        >
           <div className="flex items-baseline justify-between gap-2 border-b border-[#0A0C0B]/15 pb-2">
             <span className="font-display text-xs font-extrabold uppercase tracking-wider text-[#0A0C0B]/80">
               TOTAL ODDS ({legs.length} LEG)
@@ -256,10 +307,22 @@ export default function BetSlip({
 
         {/* Blok Ringkas Manajemen Risiko */}
         {legs.length > 0 && riskManagement && (
-          <div className="mb-3 rounded-xl border border-white/[0.08] bg-[#181C19] px-3 py-2.5">
-            <div className="mb-1 flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-300">
+          <div
+            className={`mb-3 rounded-xl border bg-[#181C19] px-3 py-2.5 ${
+              isFc26 ? 'border-[#A855F7]/30' : 'border-white/[0.08]'
+            }`}
+          >
+            <div
+              className={`mb-1 flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider ${
+                isFc26 ? 'text-[#c084fc]' : 'text-amber-300'
+              }`}
+            >
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-              <span>Manajemen Risiko</span>
+              <span>
+                {isFc26
+                  ? 'Manajemen Risiko (Micro-Stake CPU vs CPU)'
+                  : 'Manajemen Risiko'}
+              </span>
             </div>
             <p className="text-[11px] leading-relaxed text-zinc-300">
               {riskManagement}
@@ -273,9 +336,15 @@ export default function BetSlip({
             type="button"
             onClick={onCopySummary}
             disabled={legs.length === 0}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-[#181C19] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:border-[#D4FF00]/70 hover:bg-[#1e2420] disabled:cursor-not-allowed disabled:opacity-45"
+            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-[#181C19] px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#1e2420] disabled:cursor-not-allowed disabled:opacity-45 ${
+              isFc26 ? 'hover:border-[#00F0FF]/70' : 'hover:border-[#D4FF00]/70'
+            }`}
           >
-            <Copy className="h-3.5 w-3.5 text-[#D4FF00]" />
+            <Copy
+              className={`h-3.5 w-3.5 ${
+                isFc26 ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+              }`}
+            />
             <span>COPY RINGKASAN TIKET</span>
           </button>
 

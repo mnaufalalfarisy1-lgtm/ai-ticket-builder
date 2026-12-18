@@ -7,6 +7,11 @@ import {
   generateAutoParlayWithAI,
   swapSingleLeg,
 } from './services/geminiService.js';
+import {
+  analyzeFc26Parlay,
+  extractFc26Matches,
+  swapFc26Leg,
+} from './services/fc26GeminiService.js';
 import { getMatchesByDateAndLeagues } from './services/oddsService.js';
 
 const app = express();
@@ -43,7 +48,7 @@ app.use(
       : undefined
   )
 );
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 // 1. Health check endpoint
 app.get('/api/health', (_req, res) => {
@@ -251,11 +256,124 @@ app.post('/api/generate-auto', async (req, res) => {
   }
 });
 
-// Error middleware untuk payload terlalu besar (>20mb) atau JSON rusak
+// =========================================================================
+// FC 26 SIMULASI (CPU vs CPU — Club & League Matches)
+// =========================================================================
+
+// 7. Ekstrak laga, multi-market odds, H2H & 5 laga terakhir dari hingga 8 screenshot FC 26
+app.post('/api/fc26/extract', async (req, res) => {
+  try {
+    const { images = [], rawText = '' } = req.body || {};
+
+    const hasImages = Array.isArray(images) && images.length > 0;
+    const hasText = typeof rawText === 'string' && rawText.trim().length > 0;
+
+    if (!hasImages && !hasText) {
+      return res.status(400).json({
+        error: 'Harap kirim minimal 1 gambar screenshot atau teks daftar laga FC 26.',
+      });
+    }
+
+    if (hasImages && images.length > 8) {
+      return res.status(400).json({
+        error: 'Maksimal 8 screenshot FC 26 per ekstraksi.',
+      });
+    }
+
+    const matches = await extractFc26Matches({
+      images: hasImages ? images : [],
+      rawText: hasText ? rawText : '',
+    });
+
+    return res.json({ matches });
+  } catch (error) {
+    console.error('[/api/fc26/extract] Error:', error);
+    const status = error.statusCode || 500;
+    return res.status(status).json({
+      error: error.message || 'Gagal mengekstrak jadwal & H2H FC 26.',
+    });
+  }
+});
+
+// 8. Analisis 5 Pilar FC 26 (CPU vs CPU + Tavily Rating) & Susun Parlay
+app.post('/api/fc26/analyze', async (req, res) => {
+  try {
+    const {
+      matches = [],
+      matchFormat = 'Club / League (Standard)',
+      riskProfile = 'balanced',
+      legCount = 3,
+      targetOdds = '',
+      selectedMarkets,
+    } = req.body || {};
+
+    if (!Array.isArray(matches) || matches.length === 0) {
+      return res.status(400).json({
+        error: 'Daftar pertandingan FC 26 tidak boleh kosong.',
+      });
+    }
+
+    const result = await analyzeFc26Parlay({
+      matches,
+      matchFormat,
+      riskProfile,
+      legCount,
+      targetOdds,
+      selectedMarkets,
+    });
+
+    return res.json(result);
+  } catch (error) {
+    console.error('[/api/fc26/analyze] Error:', error);
+    const status = error.statusCode || 500;
+    return res.status(status).json({
+      error: error.message || 'Gagal menganalisis tiket parlay FC 26.',
+    });
+  }
+});
+
+// 9. Swap / Reroll 1 leg FC 26 dari pool availableMatches
+app.post('/api/fc26/swap-leg', async (req, res) => {
+  try {
+    const {
+      rejectedLeg,
+      currentLegs = [],
+      availableMatches = [],
+      matchFormat = 'Club / League (Standard)',
+      riskProfile = 'balanced',
+      selectedMarkets,
+    } = req.body || {};
+
+    if (!rejectedLeg) {
+      return res.status(400).json({
+        error: 'Data leg FC 26 yang ingin ditukar wajib dikirim.',
+      });
+    }
+
+    const newLeg = await swapFc26Leg({
+      rejectedLeg,
+      currentLegs,
+      availableMatches,
+      matchFormat,
+      riskProfile,
+      selectedMarkets,
+    });
+
+    return res.json(newLeg);
+  } catch (error) {
+    console.error('[/api/fc26/swap-leg] Error:', error);
+    const status = error.statusCode || 500;
+    return res.status(status).json({
+      error: error.message || 'Gagal menukar leg FC 26.',
+    });
+  }
+});
+
+// Error middleware untuk payload terlalu besar (>5mb) atau JSON rusak
 app.use((err, _req, res, _next) => {
   if (err?.type === 'entity.too.large') {
     return res.status(413).json({
-      error: 'Ukuran gambar melebihi batas 20MB. Kurangi jumlah atau resolusi screenshot.',
+      error: 'Ukuran gambar melebihi batas 5MB. Kurangi jumlah atau resolusi screenshot.',
     });
   }
   if (err instanceof SyntaxError && 'body' in err) {

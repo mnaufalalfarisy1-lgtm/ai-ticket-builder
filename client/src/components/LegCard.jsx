@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 
-const PILLAR_ITEMS = [
+const REAL_PILLAR_ITEMS = [
   {
     key: 'advancedMetrics',
     fallbackKey: 'xgForm',
@@ -29,6 +29,34 @@ const PILLAR_ITEMS = [
   },
 ];
 
+const FC26_PILLAR_ITEMS = [
+  {
+    key: 'ratingMeta',
+    fallbackKey: 'ratingMeta',
+    label: 'Rating & Meta EA FC 26',
+  },
+  {
+    key: 'aiTactics',
+    fallbackKey: 'aiTactics',
+    label: 'Taktik & Formasi Default AI',
+  },
+  {
+    key: 'h2hCyberForm',
+    fallbackKey: 'h2hCyberForm',
+    label: 'Rekor H2H & 5 Laga Terakhir (Cyber)',
+  },
+  {
+    key: 'matchTempoFormat',
+    fallbackKey: 'matchTempoFormat',
+    label: 'Format & Tempo Laga',
+  },
+  {
+    key: 'valueRng',
+    fallbackKey: 'valueRng',
+    label: 'Kalkulasi Value & Penalti RNG',
+  },
+];
+
 function formatMarketPick(leg) {
   const market = String(leg.market || '').trim();
   const pick = String(leg.pick || '').trim();
@@ -40,8 +68,9 @@ function formatMarketPick(leg) {
   return pick || market || leg.selection || '1X2';
 }
 
-function formatLegSchedule(leg) {
-  const kickoff = String(leg.kickoffWib || 'TBA WIB').trim();
+function formatLegSchedule(leg, isFc26) {
+  const fallback = isFc26 ? 'CPU Sim' : 'TBA WIB';
+  const kickoff = String(leg.kickoffWib || leg.kickoff || fallback).trim();
   if (kickoff.includes('•')) return kickoff;
 
   if (leg.dateLabelWib) {
@@ -67,12 +96,16 @@ function formatLegSchedule(leg) {
 export default function LegCard({
   leg,
   index,
+  mode = 'real',
   isSwapping = false,
   onUpdateOdds,
   onSwapLeg,
   onRemoveLeg,
 }) {
   const [expanded, setExpanded] = useState(false);
+
+  const isFc26 = mode === 'fc26' || leg.mode === 'fc26';
+  const pillarItems = isFc26 ? FC26_PILLAR_ITEMS : REAL_PILLAR_ITEMS;
 
   const displayOdds =
     leg.oddsInput !== undefined ? leg.oddsInput : Number(leg.odds).toFixed(2);
@@ -93,7 +126,7 @@ export default function LegCard({
   const confidenceValue = aiProb !== null ? Math.round(aiProb) : leg.confidence || 0;
   const isHighConfidence = confidenceValue >= 75;
   const marketDisplay = formatMarketPick(leg);
-  const scheduleDisplay = formatLegSchedule(leg);
+  const scheduleDisplay = formatLegSchedule(leg, isFc26);
   const isLiveOdds = String(leg.oddsType || '').toUpperCase() === 'LIVE';
   const pillarsData = leg.fivePillars || leg.analysis;
 
@@ -101,11 +134,13 @@ export default function LegCard({
     <article
       className={`rounded-xl border p-3.5 transition ${
         isSwapping
-          ? 'border-[#D4FF00]/50 bg-[#181C19]/90'
+          ? isFc26
+            ? 'border-[#00F0FF]/55 bg-[#181C19]/90'
+            : 'border-[#D4FF00]/50 bg-[#181C19]/90'
           : 'border-white/[0.08] bg-[#181C19] hover:border-white/20'
       }`}
     >
-      {/* Header Kecil: Index + Liga + Hari/Tanggal/Jam WIB + Confidence & Actions */}
+      {/* Header Kecil: Index + Liga + Jadwal + Confidence & Actions */}
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -125,7 +160,9 @@ export default function LegCard({
           <span
             className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
               isHighConfidence
-                ? 'bg-[#D4FF00]/15 text-[#D4FF00]'
+                ? isFc26
+                  ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                  : 'bg-[#D4FF00]/15 text-[#D4FF00]'
                 : 'bg-[#FF5A1F]/15 text-[#FF5A1F]'
             }`}
             title="AI Probability Score"
@@ -139,7 +176,11 @@ export default function LegCard({
             disabled={isSwapping}
             title="Swap / Reroll dengan leg cadangan"
             aria-label={`Ganti leg ${leg.match}`}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition hover:border-[#D4FF00]/60 hover:text-[#D4FF00] disabled:cursor-wait disabled:border-[#D4FF00]/50 disabled:text-[#D4FF00]"
+            className={`inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.08] bg-[#131614] text-zinc-400 transition disabled:cursor-wait ${
+              isFc26
+                ? 'hover:border-[#00F0FF]/60 hover:text-[#00F0FF] disabled:border-[#00F0FF]/50 disabled:text-[#00F0FF]'
+                : 'hover:border-[#D4FF00]/60 hover:text-[#D4FF00] disabled:border-[#D4FF00]/50 disabled:text-[#D4FF00]'
+            }`}
           >
             {isSwapping ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -163,30 +204,48 @@ export default function LegCard({
 
       {/* Status Swap Lokal di Kartu */}
       {isSwapping && (
-        <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-1 font-mono text-[10px] font-semibold text-[#D4FF00]">
+        <div
+          className={`mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[10px] font-semibold ${
+            isFc26
+              ? 'border-[#00F0FF]/35 bg-[#00F0FF]/10 text-[#00F0FF]'
+              : 'border-[#D4FF00]/30 bg-[#D4FF00]/10 text-[#D4FF00]'
+          }`}
+        >
           <Loader2 className="h-3 w-3 animate-spin" />
-          <span>AI mencari leg pengganti yang lebih sehat...</span>
+          <span>
+            {isFc26
+              ? 'AI mencari leg FC 26 pengganti...'
+              : 'AI mencari leg pengganti yang lebih sehat...'}
+          </span>
         </div>
       )}
 
-      {/* Thin Confidence Progress Bar (#D4FF00 >= 75%, #FF5A1F < 75%) */}
+      {/* Thin Confidence Progress Bar */}
       <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-[#0A0C0B]">
         <div
           className={`h-full rounded-full transition-all duration-300 ${
-            isHighConfidence ? 'bg-[#D4FF00]' : 'bg-[#FF5A1F]'
+            isHighConfidence
+              ? isFc26
+                ? 'bg-[#00F0FF]'
+                : 'bg-[#D4FF00]'
+              : 'bg-[#FF5A1F]'
           }`}
           style={{ width: `${Math.min(100, Math.max(8, confidenceValue))}%` }}
         />
       </div>
 
       {/* Nama Pertandingan */}
-      <h3 className="text-sm font-bold leading-snug text-white">
-        {leg.match}
-      </h3>
+      <h3 className="text-sm font-bold leading-snug text-white">{leg.match}</h3>
 
       {/* Pilihan Market + Badge LIVE / EST + Kotak Input Edit Odds Manual */}
       <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className="inline-flex min-w-0 items-center truncate rounded-lg border border-[#D4FF00]/30 bg-[#D4FF00]/10 px-2.5 py-1 text-xs font-semibold text-[#D4FF00]">
+        <span
+          className={`inline-flex min-w-0 items-center truncate rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+            isFc26
+              ? 'border-[#00F0FF]/35 bg-[#00F0FF]/10 text-[#00F0FF]'
+              : 'border-[#D4FF00]/30 bg-[#D4FF00]/10 text-[#D4FF00]'
+          }`}
+        >
           {marketDisplay}
         </span>
 
@@ -195,12 +254,16 @@ export default function LegCard({
             <span
               title={
                 isLiveOdds
-                  ? 'Odds live langsung dari The Odds API'
+                  ? isFc26
+                    ? 'Odds cocok langsung dengan input platform user'
+                    : 'Odds live langsung dari The Odds API'
                   : 'Estimasi odds — cek angka pasti di sportsbook'
               }
               className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider ${
                 isLiveOdds
-                  ? 'border-[#D4FF00]/40 bg-[#D4FF00]/15 text-[#D4FF00]'
+                  ? isFc26
+                    ? 'border-[#00F0FF]/40 bg-[#00F0FF]/15 text-[#00F0FF]'
+                    : 'border-[#D4FF00]/40 bg-[#D4FF00]/15 text-[#D4FF00]'
                   : 'border-amber-300/40 bg-amber-300/15 text-amber-300'
               }`}
             >
@@ -212,11 +275,15 @@ export default function LegCard({
             className={`flex items-center gap-1 rounded-lg border bg-[#0A0C0B] px-2 py-1 transition ${
               isOddsInvalid
                 ? 'border-[#FF5A1F] focus-within:border-[#FF5A1F]'
-                : 'border-white/15 focus-within:border-[#D4FF00]'
+                : isFc26
+                  ? 'border-white/15 focus-within:border-[#00F0FF]'
+                  : 'border-white/15 focus-within:border-[#D4FF00]'
             }`}
             title="Edit odds manual"
           >
-            <span className="font-mono text-[10px] font-bold text-zinc-500">@</span>
+            <span className="font-mono text-[10px] font-bold text-zinc-500">
+              @
+            </span>
             <input
               type="number"
               step="0.01"
@@ -244,7 +311,11 @@ export default function LegCard({
               <span>AI </span>
               <span
                 className={`font-bold ${
-                  hasPositiveEdge ? 'text-[#D4FF00]' : 'text-amber-300'
+                  hasPositiveEdge
+                    ? isFc26
+                      ? 'text-[#00F0FF]'
+                      : 'text-[#D4FF00]'
+                    : 'text-amber-300'
                 }`}
               >
                 {aiProb.toFixed(1)}%
@@ -254,7 +325,9 @@ export default function LegCard({
             <span
               className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
                 hasPositiveEdge
-                  ? 'border-[#D4FF00]/40 bg-[#D4FF00]/15 text-[#D4FF00]'
+                  ? isFc26
+                    ? 'border-[#00F0FF]/40 bg-[#00F0FF]/15 text-[#00F0FF]'
+                    : 'border-[#D4FF00]/40 bg-[#D4FF00]/15 text-[#D4FF00]'
                   : 'border-amber-400/40 bg-amber-400/15 text-amber-300'
               }`}
               title={
@@ -263,14 +336,20 @@ export default function LegCard({
                   : 'Peringatan: Value edge tidak positif pada odds saat ini'
               }
             >
-              {valueEdge > 0 ? `+${valueEdge.toFixed(1)}% Edge` : `${valueEdge.toFixed(1)}% Edge`}
+              {valueEdge > 0
+                ? `+${valueEdge.toFixed(1)}% Edge`
+                : `${valueEdge.toFixed(1)}% Edge`}
             </span>
           </div>
 
-          <div className="mt-1.5 relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+          <div className="relative mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
             <div
               className={`absolute inset-y-0 left-0 rounded-full transition-all duration-300 ${
-                hasPositiveEdge ? 'bg-[#D4FF00]' : 'bg-amber-400'
+                hasPositiveEdge
+                  ? isFc26
+                    ? 'bg-gradient-to-r from-[#00F0FF] to-[#8B5CF6]'
+                    : 'bg-[#D4FF00]'
+                  : 'bg-amber-400'
               }`}
               style={{ width: `${Math.min(100, Math.max(4, aiProb))}%` }}
             />
@@ -296,24 +375,36 @@ export default function LegCard({
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="flex w-full items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 transition hover:text-[#D4FF00]"
+          className={`flex w-full items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 transition ${
+            isFc26 ? 'hover:text-[#00F0FF]' : 'hover:text-[#D4FF00]'
+          }`}
         >
-          <span>Bedah Analisis 5 Pilar</span>
+          <span>
+            {isFc26 ? 'Bedah Analisis 5 Pilar FC 26' : 'Bedah Analisis 5 Pilar'}
+          </span>
           <ChevronDown
             className={`h-3.5 w-3.5 transition-transform duration-200 ${
-              expanded ? 'rotate-180 text-[#D4FF00]' : ''
+              expanded
+                ? isFc26
+                  ? 'rotate-180 text-[#00F0FF]'
+                  : 'rotate-180 text-[#D4FF00]'
+                : ''
             }`}
           />
         </button>
 
         {expanded && pillarsData && (
           <div className="mt-2.5 space-y-2 rounded-xl border border-white/[0.08] bg-[#131614] p-2.5">
-            {PILLAR_ITEMS.map((item) => {
+            {pillarItems.map((item) => {
               const pillarText =
                 pillarsData[item.key] || leg.analysis?.[item.fallbackKey] || '-';
               return (
                 <div key={item.key} className="text-[11px] leading-relaxed">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D4FF00]">
+                  <span
+                    className={`font-mono text-[10px] font-bold uppercase tracking-wider ${
+                      isFc26 ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+                    }`}
+                  >
                     {item.label}:{' '}
                   </span>
                   <span className="text-zinc-300">{pillarText}</span>
@@ -324,7 +415,7 @@ export default function LegCard({
             {Array.isArray(leg.sources) && leg.sources.length > 0 && (
               <div className="border-t border-white/[0.06] pt-2">
                 <div className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">
-                  Sumber Riset Web
+                  {isFc26 ? 'Referensi Rating EA FC 26' : 'Sumber Riset Web'}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {leg.sources.slice(0, 2).map((src, sIdx) => (
@@ -333,7 +424,11 @@ export default function LegCard({
                       href={src.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-white/[0.08] bg-[#0A0C0B] px-2 py-0.5 text-[10px] text-zinc-400 transition hover:border-[#D4FF00]/50 hover:text-[#D4FF00]"
+                      className={`inline-flex max-w-full items-center gap-1 rounded-md border border-white/[0.08] bg-[#0A0C0B] px-2 py-0.5 text-[10px] text-zinc-400 transition ${
+                        isFc26
+                          ? 'hover:border-[#00F0FF]/50 hover:text-[#00F0FF]'
+                          : 'hover:border-[#D4FF00]/50 hover:text-[#D4FF00]'
+                      }`}
                     >
                       <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                       <span className="max-w-[180px] truncate">

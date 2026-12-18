@@ -27,7 +27,7 @@ const DEFAULT_MARKETS = [
 let preferredActiveModel = null;
 let discoveredFallbackModels = null;
 
-function getAIClient() {
+export function getAIClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     const err = new Error(
@@ -133,7 +133,7 @@ function buildWrappedError(err, fallbackMsg = 'Terjadi kesalahan pada Gemini API
   return wrapped;
 }
 
-async function generateStrictJson(ai, requestPayload) {
+export async function generateStrictJson(ai, requestPayload) {
   const tryModels = async (modelsQueue) => {
     let lastError = null;
     let allNotFound = true;
@@ -298,11 +298,11 @@ export function parseAIJson(text) {
   throw new Error('Gagal mem-parsing blok JSON dari respons AI.');
 }
 
-function sanitizeBase64(base64String = '') {
+export function sanitizeBase64(base64String = '') {
   return String(base64String).replace(/^data:[^;]+;base64,/, '').trim();
 }
 
-function toSafeOdds(val, fallback = 1.75) {
+export function toSafeOdds(val, fallback = 1.75) {
   const num = Number.parseFloat(val);
   if (!Number.isFinite(num) || num < 1.01) {
     return Number(fallback.toFixed(2));
@@ -700,7 +700,7 @@ function normalizeExtractedRow(row, index) {
   };
 }
 
-function normalizeSources(rawSources = [], researchItem = null) {
+export function normalizeSources(rawSources = [], researchItem = null) {
   if (Array.isArray(researchItem?.sources) && researchItem.sources.length > 0) {
     return researchItem.sources.slice(0, 2).map((s) => ({
       title: String(s.title || 'Sumber Riset').trim(),
@@ -721,7 +721,7 @@ function normalizeSources(rawSources = [], researchItem = null) {
   return [];
 }
 
-function findResearchItemForMatch(researchItems = [], matchName = '') {
+export function findResearchItemForMatch(researchItems = [], matchName = '') {
   const normalizedTarget = String(matchName || '').toLowerCase().trim();
   if (!normalizedTarget) return null;
 

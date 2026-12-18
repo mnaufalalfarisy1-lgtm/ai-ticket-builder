@@ -41,6 +41,11 @@
   color: transparent;
 }
 
+.text-stroke-cyan {
+  -webkit-text-stroke: 1px #00f0ff;
+  color: transparent;
+}
+
 /* Broadcast Ticker Strip Marquee */
 @keyframes ticker-marquee {
   0% {

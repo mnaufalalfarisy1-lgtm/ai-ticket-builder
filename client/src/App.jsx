@@ -9,6 +9,7 @@ import {
 import Header from './components/Header';
 import AutoModePanel from './components/AutoModePanel';
 import ManualModePanel from './components/ManualModePanel';
+import Fc26Workspace from './components/Fc26Workspace';
 import BetSlip from './components/BetSlip';
 import {
   getNext7WibDates,
@@ -17,11 +18,46 @@ import {
   RISK_PROFILES,
 } from './data/mockData';
 import {
+  analyzeFc26Parlay,
   analyzeManualWithBackend,
   generateAutoTicket,
   previewAutoMatches,
+  swapFc26Leg,
   swapLegWithBackend,
 } from './services/api';
+
+const FC26_DEFAULT_MARKETS = [
+  '1X2',
+  'DC',
+  'Over/Under',
+  'BTTS',
+  'AH',
+  'Team Total',
+];
+
+function applyLegOddsUpdate(legs, legId, rawValue, finalize = false) {
+  return legs.map((leg) => {
+    if (leg.id !== legId) return leg;
+    const parsed = Number.parseFloat(rawValue);
+    if (finalize) {
+      const clamped =
+        Number.isFinite(parsed) && parsed >= 1.01
+          ? Number(parsed.toFixed(2))
+          : Number(leg.odds) || 1.5;
+      return {
+        ...leg,
+        odds: clamped,
+        oddsInput: undefined,
+      };
+    }
+
+    return {
+      ...leg,
+      odds: Number.isFinite(parsed) && parsed >= 1.01 ? parsed : leg.odds,
+      oddsInput: rawValue,
+    };
+  });
+}
 
 function getTodayWibDateString() {
   return getNext7WibDates()[0]?.isoDate || '2026-12-18';
@@ -51,6 +87,7 @@ function formatLegScheduleLine(leg) {
 }
 
 export default function App() {
+  const [appMode, setAppMode] = useState('real');
   const [activeTab, setActiveTab] = useState('auto');
 
   const [autoConfig, setAutoConfig] = useState(() => ({
@@ -63,6 +100,7 @@ export default function App() {
     includeCorners: false,
   }));
 
+  // Real Football Ticket State (terpisah permanen dari FC 26)
   const [slipLegs, setSlipLegs] = useState([]);
   const [slipRiskProfile, setSlipRiskProfile] = useState('balanced');
   const [riskManagement, setRiskManagement] = useState('');
@@ -83,9 +121,30 @@ export default function App() {
   const [isBuildingManual, setIsBuildingManual] = useState(false);
   const [manualBuildError, setManualBuildError] = useState('');
 
-  // State Swap & Toast
+  // State Swap Real Football & Toast
   const [swappingLegId, setSwappingLegId] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // State Khusus FC 26 Simulasi (terpisah dari Real Football)
+  const [fc26Config, setFc26Config] = useState({
+    matchFormat: 'Club / League (Standard)',
+    selectedMarkets: [...FC26_DEFAULT_MARKETS],
+    riskProfile: 'balanced',
+    legCount: 3,
+    targetOdds: '',
+  });
+  const [fc26MatchesCount, setFc26MatchesCount] = useState(0);
+  const [fc26Ticket, setFc26Ticket] = useState({
+    legs: [],
+    riskProfile: 'balanced',
+    riskManagement: '',
+    stake: 10000,
+    backupLegs: [],
+    availableMatches: [],
+  });
+  const [isAnalyzingFc26, setIsAnalyzingFc26] = useState(false);
+  const [fc26AnalyzeError, setFc26AnalyzeError] = useState('');
+  const [swappingFc26LegId, setSwappingFc26LegId] = useState(null);
 
   const toastTimerRef = useRef(null);
 
@@ -264,31 +323,7 @@ export default function App() {
   };
 
   const handleUpdateLegOdds = (legId, rawValue, finalize = false) => {
-    setSlipLegs((prev) =>
-      prev.map((leg) => {
-        if (leg.id !== legId) return leg;
-
-        const parsed = Number.parseFloat(rawValue);
-        if (finalize) {
-          const clamped =
-            Number.isFinite(parsed) && parsed >= 1.01
-              ? Number(parsed.toFixed(2))
-              : Number(leg.odds) || 1.5;
-          return {
-            ...leg,
-            odds: clamped,
-            oddsInput: undefined,
-          };
-        }
-
-        return {
-          ...leg,
-          odds:
-            Number.isFinite(parsed) && parsed >= 1.01 ? parsed : leg.odds,
-          oddsInput: rawValue,
-        };
-      })
-    );
+    setSlipLegs((prev) => applyLegOddsUpdate(prev, legId, rawValue, finalize));
   };
 
   // Swap/Reroll Leg: pakai backupLegs instan dulu, lalu fallback ke POST /api/swap-leg
@@ -386,25 +421,180 @@ export default function App() {
     setRiskManagement('');
     setBackupLegs([]);
     setAutoAvailableMatches([]);
-    showToast('Bet Slip direset — siap susun tiket baru');
+    showToast('Bet Slip Real Football direset');
   };
 
+  // =========================================================================
+  // HANDLERS KHUSUS FC 26 SIMULASI
+  // =========================================================================
+  const handleAnalyzeFc26 = async ({ matches }) => {
+    setFc26AnalyzeError('');
+    setIsAnalyzingFc26(true);
+
+    try {
+      const result = await analyzeFc26Parlay({
+        matches,
+        matchFormat: fc26Config.matchFormat,
+        riskProfile: fc26Config.riskProfile,
+        legCount: fc26Config.legCount,
+        targetOdds: fc26Config.targetOdds,
+        selectedMarkets: fc26Config.selectedMarkets,
+      });
+
+      setFc26Ticket((prev) => ({
+        ...prev,
+        legs: result.legs,
+        riskProfile: fc26Config.riskProfile,
+        riskManagement: result.riskManagement || '',
+        backupLegs: Array.isArray(result.backupLegs) ? result.backupLegs : [],
+        availableMatches: Array.isArray(result.availableMatches)
+          ? result.availableMatches
+          : [],
+      }));
+
+      showToast(
+        `${result.legs.length} leg FC 26 disusun (${result.backupLegs?.length || 0} cadangan siap swap)`
+      );
+    } catch (error) {
+      const msg =
+        error?.message || 'Gagal menganalisis tiket FC 26 via server AI.';
+      setFc26AnalyzeError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsAnalyzingFc26(false);
+    }
+  };
+
+  const handleUpdateFc26LegOdds = (legId, rawValue, finalize = false) => {
+    setFc26Ticket((prev) => ({
+      ...prev,
+      legs: applyLegOddsUpdate(prev.legs, legId, rawValue, finalize),
+    }));
+  };
+
+  const handleSwapFc26Leg = async (legId) => {
+    const target = fc26Ticket.legs.find((l) => l.id === legId);
+    if (!target) return;
+
+    const activeNames = new Set(
+      fc26Ticket.legs.map((l) => l.match?.toLowerCase())
+    );
+
+    const instantBackup = fc26Ticket.backupLegs.find(
+      (b) =>
+        b?.match &&
+        b.match.toLowerCase() !== target.match?.toLowerCase() &&
+        !activeNames.has(b.match.toLowerCase())
+    );
+
+    if (instantBackup) {
+      setFc26Ticket((prev) => ({
+        ...prev,
+        legs: prev.legs.map((l) => (l.id === legId ? instantBackup : l)),
+        backupLegs: prev.backupLegs.filter((b) => b.id !== instantBackup.id),
+        availableMatches: prev.availableMatches.filter(
+          (m) => m.match?.toLowerCase() !== instantBackup.match.toLowerCase()
+        ),
+      }));
+      showToast(`Leg FC 26 ditukar instan: ${instantBackup.match}`);
+      return;
+    }
+
+    setSwappingFc26LegId(legId);
+    try {
+      const replacement = await swapFc26Leg({
+        rejectedLeg: {
+          id: target.id,
+          league: target.league,
+          kickoffWib: target.kickoffWib,
+          match: target.match,
+          market: target.market,
+          pick: target.pick,
+          odds: Number(target.odds),
+        },
+        currentLegs: fc26Ticket.legs.map((l) => ({
+          id: l.id,
+          match: l.match,
+          market: l.market,
+          pick: l.pick,
+          odds: Number(l.odds),
+        })),
+        availableMatches: fc26Ticket.availableMatches,
+        matchFormat: fc26Config.matchFormat,
+        riskProfile: fc26Ticket.riskProfile,
+        selectedMarkets: fc26Config.selectedMarkets,
+      });
+
+      setFc26Ticket((prev) => ({
+        ...prev,
+        legs: prev.legs.map((l) => (l.id === legId ? replacement : l)),
+        availableMatches: prev.availableMatches.filter(
+          (m) => m.match?.toLowerCase() !== replacement.match?.toLowerCase()
+        ),
+      }));
+      showToast(`Leg FC 26 diganti ke ${replacement.match}`);
+    } catch (error) {
+      showToast(
+        error?.message || 'Gagal menukar leg FC 26 via server AI.',
+        'error'
+      );
+    } finally {
+      setSwappingFc26LegId(null);
+    }
+  };
+
+  const handleRemoveFc26Leg = (legId) => {
+    setFc26Ticket((prev) => ({
+      ...prev,
+      legs: prev.legs.filter((l) => l.id !== legId),
+    }));
+  };
+
+  const handleResetFc26Slip = () => {
+    setFc26Ticket((prev) => ({
+      ...prev,
+      legs: [],
+      riskManagement: '',
+      backupLegs: [],
+      availableMatches: [],
+    }));
+    showToast('Bet Slip FC 26 direset');
+  };
+
+  const isFc26Mode = appMode === 'fc26';
+  const activeSlipLegs = isFc26Mode ? fc26Ticket.legs : slipLegs;
+  const activeSlipRiskProfile = isFc26Mode
+    ? fc26Ticket.riskProfile
+    : slipRiskProfile;
+  const activeRiskManagement = isFc26Mode
+    ? fc26Ticket.riskManagement
+    : riskManagement;
+  const activeStake = isFc26Mode ? fc26Ticket.stake : stake;
+
   const handleCopySummary = async () => {
-    if (slipLegs.length === 0) return;
+    if (activeSlipLegs.length === 0) return;
 
     const profileObj =
-      RISK_PROFILES.find((r) => r.id === slipRiskProfile) || RISK_PROFILES[1];
-    const totalOdds = slipLegs.reduce((acc, leg) => {
+      RISK_PROFILES.find((r) => r.id === activeSlipRiskProfile) ||
+      RISK_PROFILES[1];
+    const totalOdds = activeSlipLegs.reduce((acc, leg) => {
       const parsed = Number.parseFloat(leg.odds);
       return acc * (Number.isFinite(parsed) && parsed >= 1.01 ? parsed : 1);
     }, 1);
-    const payout = stake * totalOdds;
+    const payout = activeStake * totalOdds;
+
+    const headerLine = isFc26Mode
+      ? `PARLAYX [FC 26 CPU SIM] • ${profileObj.label.toUpperCase()} (${activeSlipLegs.length} LEG)`
+      : `PARLAYX • ${profileObj.label.toUpperCase()} (${activeSlipLegs.length} LEG)`;
+    const subHeaderLine = isFc26Mode
+      ? `Format Laga: ${fc26Config.matchFormat}`
+      : `Tanggal Pilihan: ${autoConfig.selectedDates.join(', ')} (WIB)`;
 
     const lines = [
-      `PARLAYX • ${profileObj.label.toUpperCase()} (${slipLegs.length} LEG)`,
-      `Tanggal Pilihan: ${autoConfig.selectedDates.join(', ')} (WIB)`,
+      headerLine,
+      subHeaderLine,
       '----------------------------------------',
-      ...slipLegs.map((leg, i) => {
+      ...activeSlipLegs.map((leg, i) => {
         const tag = leg.oddsType ? ` [${leg.oddsType}]` : '';
         const marketPick =
           leg.market &&
@@ -419,10 +609,13 @@ export default function App() {
       }),
       '----------------------------------------',
       `Total Odds : ${totalOdds.toFixed(2)}x`,
-      `Modal/Stake: ${formatRupiahPlain(stake)}`,
+      `Modal/Stake: ${formatRupiahPlain(activeStake)}`,
       `Est. Payout: ${formatRupiahPlain(payout)}`,
-      ...(riskManagement
-        ? ['----------------------------------------', `Manajemen Risiko: ${riskManagement}`]
+      ...(activeRiskManagement
+        ? [
+            '----------------------------------------',
+            `Manajemen Risiko: ${activeRiskManagement}`,
+          ]
         : []),
     ];
 
@@ -445,8 +638,8 @@ export default function App() {
   };
 
   const totalOddsQuick =
-    slipLegs.length > 0
-      ? slipLegs.reduce((acc, l) => {
+    activeSlipLegs.length > 0
+      ? activeSlipLegs.reduce((acc, l) => {
           const val = Number.parseFloat(l.odds);
           return acc * (Number.isFinite(val) && val >= 1.01 ? val : 1);
         }, 1)
@@ -464,144 +657,205 @@ export default function App() {
       {/* Ambient Radial Glow #1: Sudut Kiri Atas */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed -left-44 -top-44 z-0 h-[520px] w-[520px] rounded-full blur-[140px]"
-        style={{ background: 'rgba(212, 255, 0, 0.08)' }}
+        className="pointer-events-none fixed -left-44 -top-44 z-0 h-[520px] w-[520px] rounded-full blur-[140px] transition-colors duration-500"
+        style={{
+          background: isFc26Mode
+            ? 'rgba(0, 240, 255, 0.09)'
+            : 'rgba(212, 255, 0, 0.08)',
+        }}
       />
 
       {/* Ambient Radial Glow #2: Belakang Area Bet Slip */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed -right-32 top-36 z-0 h-[500px] w-[500px] rounded-full blur-[150px]"
-        style={{ background: 'rgba(212, 255, 0, 0.08)' }}
+        className="pointer-events-none fixed -right-32 top-36 z-0 h-[500px] w-[500px] rounded-full blur-[150px] transition-colors duration-500"
+        style={{
+          background: isFc26Mode
+            ? 'rgba(139, 92, 246, 0.1)'
+            : 'rgba(212, 255, 0, 0.08)',
+        }}
       />
 
       <div className="relative z-10">
         <Header
+          appMode={appMode}
+          onChangeAppMode={setAppMode}
           selectedLeaguesCount={autoConfig.selectedLeagues.length}
           totalLeaguesCount={LEAGUES.length}
           totalPoolCount={livePoolCount}
-          activeLegsCount={slipLegs.length}
-          onResetNewTicket={handleResetSlip}
+          fc26MatchesCount={fc26MatchesCount}
+          activeLegsCount={activeSlipLegs.length}
+          onResetNewTicket={
+            isFc26Mode ? handleResetFc26Slip : handleResetSlip
+          }
         />
 
         <main className="mx-auto max-w-[1440px] px-4 pb-24 pt-6 sm:px-6 lg:pb-12">
           {/* Split View: Kiri ~65%, Kanan ~35% Sticky */}
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)]">
-            {/* KOLOM KIRI: Workspace Input (02 — MATCH CONFIGURATOR) */}
+            {/* KOLOM KIRI: Workspace Input */}
             <div className="min-w-0 space-y-4">
               <div className="flex items-center gap-3">
-                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#D4FF00]">
-                  02 — MATCH CONFIGURATOR
+                <span
+                  className={`font-mono text-[11px] font-bold uppercase tracking-[0.18em] ${
+                    isFc26Mode ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+                  }`}
+                >
+                  {isFc26Mode
+                    ? '02 — FC 26 CPU WORKSPACE'
+                    : '02 — MATCH CONFIGURATOR'}
                 </span>
                 <span className="h-px flex-1 bg-white/10" />
               </div>
 
-              {/* Pill Tab Switcher Modern */}
-              <div className="rounded-full border border-white/10 bg-[#131614] p-1.5">
-                <div
-                  role="tablist"
-                  aria-label="Mode Penyusunan Parlay"
-                  className="grid grid-cols-2 gap-1.5"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'auto'}
-                    onClick={() => setActiveTab('auto')}
-                    className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
-                      activeTab === 'auto'
-                        ? 'bg-[#D4FF00] text-[#0A0C0B]'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
+              {/* REAL FOOTBALL WORKSPACE */}
+              <div className={isFc26Mode ? 'hidden' : 'space-y-4'}>
+                {/* Pill Tab Switcher Modern */}
+                <div className="rounded-full border border-white/10 bg-[#131614] p-1.5">
+                  <div
+                    role="tablist"
+                    aria-label="Mode Penyusunan Parlay"
+                    className="grid grid-cols-2 gap-1.5"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      Mode Auto{' '}
-                      <span className="hidden sm:inline">(Tanggal & Liga)</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'manual'}
-                    onClick={() => setActiveTab('manual')}
-                    className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
-                      activeTab === 'manual'
-                        ? 'bg-[#D4FF00] text-[#0A0C0B]'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <UploadCloud className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      Mode Manual{' '}
-                      <span className="hidden sm:inline">
-                        (Input & Screenshot Odds)
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'auto'}
+                      onClick={() => setActiveTab('auto')}
+                      className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
+                        activeTab === 'auto'
+                          ? 'bg-[#D4FF00] text-[#0A0C0B]'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        Mode Auto{' '}
+                        <span className="hidden sm:inline">(Tanggal & Liga)</span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'manual'}
+                      onClick={() => setActiveTab('manual')}
+                      className={`inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-xs font-bold transition sm:px-4 ${
+                        activeTab === 'manual'
+                          ? 'bg-[#D4FF00] text-[#0A0C0B]'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <UploadCloud className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        Mode Manual{' '}
+                        <span className="hidden sm:inline">
+                          (Input & Screenshot Odds)
+                        </span>
+                      </span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Active Real Football Tab Panel */}
+                {activeTab === 'auto' ? (
+                  <AutoModePanel
+                    config={autoConfig}
+                    onChangeConfig={handleAutoConfigChange}
+                    onPreviewSchedule={handlePreviewSchedule}
+                    onGenerate={handleGenerateAuto}
+                    isPreviewing={isPreviewingAuto}
+                    isGenerating={isGeneratingAuto}
+                    previewMatches={previewMatches}
+                    hasCheckedPreview={hasCheckedPreview}
+                    emptyScheduleDates={emptyScheduleDates}
+                    autoError={autoError}
+                    remainingQuota={remainingQuota}
+                    onSelectSuggestedDate={handleSelectSuggestedDate}
+                    onClearNotice={() => {
+                      setAutoError(null);
+                      setEmptyScheduleDates([]);
+                    }}
+                  />
+                ) : (
+                  <ManualModePanel
+                    isActive={!isFc26Mode && activeTab === 'manual'}
+                    onBuildParlay={handleBuildManualParlay}
+                    isBuildingParlay={isBuildingManual}
+                    buildError={manualBuildError}
+                    onClearBuildError={() => setManualBuildError('')}
+                  />
+                )}
               </div>
 
-              {/* Active Workspace Tab Panel */}
-              {activeTab === 'auto' ? (
-                <AutoModePanel
-                  config={autoConfig}
-                  onChangeConfig={handleAutoConfigChange}
-                  onPreviewSchedule={handlePreviewSchedule}
-                  onGenerate={handleGenerateAuto}
-                  isPreviewing={isPreviewingAuto}
-                  isGenerating={isGeneratingAuto}
-                  previewMatches={previewMatches}
-                  hasCheckedPreview={hasCheckedPreview}
-                  emptyScheduleDates={emptyScheduleDates}
-                  autoError={autoError}
-                  remainingQuota={remainingQuota}
-                  onSelectSuggestedDate={handleSelectSuggestedDate}
-                  onClearNotice={() => {
-                    setAutoError(null);
-                    setEmptyScheduleDates([]);
-                  }}
+              {/* FC 26 SIMULASI WORKSPACE */}
+              <div className={isFc26Mode ? 'space-y-4' : 'hidden'}>
+                <Fc26Workspace
+                  isActive={isFc26Mode}
+                  config={fc26Config}
+                  onChangeConfig={setFc26Config}
+                  onMatchesCountChange={setFc26MatchesCount}
+                  onAnalyzeTicket={handleAnalyzeFc26}
+                  isAnalyzing={isAnalyzingFc26}
+                  analyzeError={fc26AnalyzeError}
+                  onClearAnalyzeError={() => setFc26AnalyzeError('')}
                 />
-              ) : (
-                <ManualModePanel
-                  isActive={activeTab === 'manual'}
-                  onBuildParlay={handleBuildManualParlay}
-                  isBuildingParlay={isBuildingManual}
-                  buildError={manualBuildError}
-                  onClearBuildError={() => setManualBuildError('')}
-                />
-              )}
+              </div>
             </div>
 
-            {/* KOLOM KANAN: Sticky Interactive Bet Slip (03 — LIVE BET SLIP) */}
+            {/* KOLOM KANAN: Sticky Interactive Bet Slip */}
             <div className="min-w-0 space-y-4">
               <div className="flex items-center gap-3">
-                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-[#D4FF00]">
-                  03 — LIVE BET SLIP
+                <span
+                  className={`font-mono text-[11px] font-bold uppercase tracking-[0.18em] ${
+                    isFc26Mode ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+                  }`}
+                >
+                  {isFc26Mode ? '03 — FC 26 CPU SLIP' : '03 — LIVE BET SLIP'}
                 </span>
                 <span className="h-px flex-1 bg-white/10" />
               </div>
 
               <BetSlip
-                legs={slipLegs}
-                riskProfile={slipRiskProfile}
-                riskManagement={riskManagement}
-                stake={stake}
-                swappingLegId={swappingLegId}
+                mode={appMode}
+                legs={activeSlipLegs}
+                riskProfile={activeSlipRiskProfile}
+                riskManagement={activeRiskManagement}
+                stake={activeStake}
+                swappingLegId={isFc26Mode ? swappingFc26LegId : swappingLegId}
                 loadingMessage={
-                  isGeneratingAuto || isBuildingManual
-                    ? 'Meriset cedera, lineup & statistik xG terbaru via web...'
-                    : ''
+                  isFc26Mode
+                    ? isAnalyzingFc26
+                      ? 'Meriset rating EA FC 26 & menyaring faktor RNG CPU vs CPU...'
+                      : ''
+                    : isGeneratingAuto || isBuildingManual
+                      ? 'Meriset cedera, lineup & statistik xG terbaru via web...'
+                      : ''
                 }
-                onChangeStake={setStake}
-                onUpdateLegOdds={handleUpdateLegOdds}
-                onSwapLeg={handleSwapLeg}
-                onRemoveLeg={handleRemoveLeg}
+                onChangeStake={(nextStake) => {
+                  if (isFc26Mode) {
+                    setFc26Ticket((prev) => ({ ...prev, stake: nextStake }));
+                  } else {
+                    setStake(nextStake);
+                  }
+                }}
+                onUpdateLegOdds={
+                  isFc26Mode ? handleUpdateFc26LegOdds : handleUpdateLegOdds
+                }
+                onSwapLeg={isFc26Mode ? handleSwapFc26Leg : handleSwapLeg}
+                onRemoveLeg={
+                  isFc26Mode ? handleRemoveFc26Leg : handleRemoveLeg
+                }
                 onCopySummary={handleCopySummary}
-                onResetSlip={handleResetSlip}
-                onQuickGenerate={handleGenerateAuto}
-                isLoading={isGeneratingAuto || isBuildingManual}
+                onResetSlip={
+                  isFc26Mode ? handleResetFc26Slip : handleResetSlip
+                }
+                onQuickGenerate={isFc26Mode ? undefined : handleGenerateAuto}
+                isLoading={
+                  isFc26Mode
+                    ? isAnalyzingFc26
+                    : isGeneratingAuto || isBuildingManual
+                }
               />
             </div>
           </div>
@@ -613,12 +867,17 @@ export default function App() {
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
           <div>
             <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              LIVE SLIP ({String(slipLegs.length).padStart(2, '0')} LEG)
+              {isFc26Mode ? 'FC 26 SLIP' : 'LIVE SLIP'} (
+              {String(activeSlipLegs.length).padStart(2, '0')} LEG)
             </div>
-            <div className="font-mono text-xs font-bold tabular-nums text-[#D4FF00]">
-              {slipLegs.length > 0
+            <div
+              className={`font-mono text-xs font-bold tabular-nums ${
+                isFc26Mode ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+              }`}
+            >
+              {activeSlipLegs.length > 0
                 ? `${totalOddsQuick.toFixed(2)}x • ${formatRupiahPlain(
-                    stake * totalOddsQuick
+                    activeStake * totalOddsQuick
                   )}`
                 : 'Belum ada leg aktif'}
             </div>
@@ -631,7 +890,9 @@ export default function App() {
                 .getElementById('bet-slip-panel')
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#D4FF00] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A0C0B]"
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A0C0B] ${
+              isFc26Mode ? 'bg-[#00F0FF]' : 'bg-[#D4FF00]'
+            }`}
           >
             <span>Lihat Slip</span>
             <ArrowDown className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -648,13 +909,19 @@ export default function App() {
           className={`fixed bottom-16 right-4 z-40 flex max-w-sm items-center gap-2 rounded-2xl border bg-[#131614] px-4 py-2.5 text-xs font-semibold lg:bottom-6 ${
             toast.tone === 'error'
               ? 'border-[#FF5A1F]/60 text-[#FF5A1F]'
-              : 'border-[#D4FF00]/50 text-white'
+              : isFc26Mode
+                ? 'border-[#00F0FF]/50 text-white'
+                : 'border-[#D4FF00]/50 text-white'
           }`}
         >
           {toast.tone === 'error' ? (
             <AlertCircle className="h-4 w-4 shrink-0 text-[#FF5A1F]" />
           ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D4FF00]" />
+            <CheckCircle2
+              className={`h-4 w-4 shrink-0 ${
+                isFc26Mode ? 'text-[#00F0FF]' : 'text-[#D4FF00]'
+              }`}
+            />
           )}
           <span>{toast.message}</span>
         </div>
