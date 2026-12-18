@@ -260,7 +260,7 @@ app.post('/api/generate-auto', async (req, res) => {
 // FC 26 SIMULASI (CPU vs CPU — Club & League Matches)
 // =========================================================================
 
-// 7. Ekstrak laga, multi-market odds, H2H & 5 laga terakhir dari hingga 8 screenshot FC 26
+// 7. Ekstrak laga, multi-market odds, Team stats 1xBet, Standings, H2H & 5 laga terakhir (maks 12 SS)
 app.post('/api/fc26/extract', async (req, res) => {
   try {
     const { images = [], rawText = '' } = req.body || {};
@@ -274,9 +274,9 @@ app.post('/api/fc26/extract', async (req, res) => {
       });
     }
 
-    if (hasImages && images.length > 8) {
+    if (hasImages && images.length > 12) {
       return res.status(400).json({
-        error: 'Maksimal 8 screenshot FC 26 per ekstraksi.',
+        error: 'Maksimal 12 screenshot FC 26 per ekstraksi.',
       });
     }
 

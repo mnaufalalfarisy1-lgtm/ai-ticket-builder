@@ -23,7 +23,7 @@ import {
   extractFc26Matches,
 } from '../services/api';
 
-const MAX_FC26_IMAGES = 8;
+const MAX_FC26_IMAGES = 12;
 const VERCEL_SAFE_MB = 4.5;
 
 const FC26_MATCH_FORMATS = [
@@ -159,7 +159,7 @@ export default function Fc26Workspace({
 
             const compressed = await compressImageToBase64(
               { file, previewUrl, name },
-              { maxWidth: 1080, quality: 0.72 }
+              { maxWidth: 960, quality: 0.68 }
             );
 
             return {
@@ -304,6 +304,9 @@ export default function Fc26Workspace({
                   odds: 1.9,
                 },
               ],
+        homeSeasonStats: row.homeSeasonStats || '',
+        awaySeasonStats: row.awaySeasonStats || '',
+        standingsNote: row.standingsNote || '',
         h2hSummary: row.h2hSummary || '',
         last5Summary: formatLast5Combined(row.homeLast5, row.awayLast5),
       }));
@@ -343,6 +346,9 @@ export default function Fc26Workspace({
             odds: 1.75,
           },
         ],
+        homeSeasonStats: '',
+        awaySeasonStats: '',
+        standingsNote: '',
         h2hSummary: '',
         last5Summary: '',
       },
@@ -433,6 +439,9 @@ export default function Fc26Workspace({
           league: String(m.league || 'EA FC 26 Club / League').trim(),
           kickoff: String(m.kickoff || 'TBA').trim(),
           oddsList: cleanOddsList,
+          homeSeasonStats: String(m.homeSeasonStats || '').trim(),
+          awaySeasonStats: String(m.awaySeasonStats || '').trim(),
+          standingsNote: String(m.standingsNote || '').trim(),
           h2hSummary: String(m.h2hSummary || '').trim(),
           last5Summary: String(m.last5Summary || '').trim(),
         };
@@ -567,7 +576,7 @@ export default function Fc26Workspace({
             </kbd>
           </p>
           <p className="mt-1 text-[11px] text-zinc-500">
-            Kompresi otomatis 1080px JPEG 0.72 agar aman di bawah batas 4.5MB Vercel.
+            Kompresi otomatis 960px JPEG 0.68 agar 12 gambar tetap ringan &amp; aman di bawah batas 4.5MB Vercel.
           </p>
         </div>
 
@@ -576,7 +585,7 @@ export default function Fc26Workspace({
           <div className="mt-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#0A0C0B] px-3 py-1.5">
               <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                Ukuran Payload Terkompresi (1080px / JPEG 0.72)
+                Ukuran Payload Terkompresi (960px / JPEG 0.68)
               </span>
               <span
                 className={`font-mono text-[11px] font-bold tabular-nums ${
@@ -873,8 +882,49 @@ export default function Fc26Workspace({
                     </div>
                   </div>
 
-                  {/* 2 Input Cepat Editable: H2H & 5 Laga Terakhir */}
+                  {/* Input Cepat Editable: Home Stats & Away Stats (Tab 1xBet Team Stats) */}
                   <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#00F0FF]">
+                        Home Stats (1xBet Team Stats)
+                      </label>
+                      <input
+                        type="text"
+                        value={m.homeSeasonStats}
+                        onChange={(e) =>
+                          handleUpdateMatchField(
+                            m.id,
+                            'homeSeasonStats',
+                            e.target.value
+                          )
+                        }
+                        placeholder="19G | 3W-4D-12L | Pts 13 | GD 24-41 (GF 1.26/g, GA 2.16/g)"
+                        className="w-full rounded-lg border border-white/10 bg-[#0A0C0B] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#00F0FF] focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#00F0FF]">
+                        Away Stats (1xBet Team Stats)
+                      </label>
+                      <input
+                        type="text"
+                        value={m.awaySeasonStats}
+                        onChange={(e) =>
+                          handleUpdateMatchField(
+                            m.id,
+                            'awaySeasonStats',
+                            e.target.value
+                          )
+                        }
+                        placeholder="19G | 11W-4D-4L | Pts 37 | GD 38-21 (GF 2.00/g, GA 1.11/g)"
+                        className="w-full rounded-lg border border-white/10 bg-[#0A0C0B] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#00F0FF] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2 Input Cepat Editable: H2H & 5 Laga Terakhir (+ Standings Opsional) */}
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                         H2H (Cyber)
@@ -904,6 +954,21 @@ export default function Fc26Workspace({
                         className="w-full rounded-lg border border-white/10 bg-[#0A0C0B] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#A855F7] focus:outline-none"
                       />
                     </div>
+                  </div>
+
+                  <div className="mt-2">
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      Standings Note (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={m.standingsNote || ''}
+                      onChange={(e) =>
+                        handleUpdateMatchField(m.id, 'standingsNote', e.target.value)
+                      }
+                      placeholder="Contoh: Home #17 (13 pts) vs Away #3 (37 pts)"
+                      className="w-full rounded-lg border border-white/10 bg-[#0A0C0B] px-2.5 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:border-[#A855F7] focus:outline-none"
+                    />
                   </div>
                 </div>
               ))}

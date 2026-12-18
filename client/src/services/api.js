@@ -256,7 +256,7 @@ export async function extractFc26Matches({
   screenshots = [],
   rawText = '',
 }) {
-  const limitedShots = Array.isArray(screenshots) ? screenshots.slice(0, 8) : [];
+  const limitedShots = Array.isArray(screenshots) ? screenshots.slice(0, 12) : [];
   const compressedImages = await Promise.all(
     limitedShots.map(async (shot) => {
       if (shot?.compressed?.base64) {
@@ -266,8 +266,8 @@ export async function extractFc26Matches({
         };
       }
       const res = await compressImageToBase64(shot, {
-        maxWidth: 1080,
-        quality: 0.72,
+        maxWidth: 960,
+        quality: 0.68,
       });
       return { mimeType: res.mimeType, base64: res.base64 };
     })

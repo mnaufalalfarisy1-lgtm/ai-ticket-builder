@@ -84,10 +84,98 @@ function normalizeExtractedFc26Row(row, idx) {
     league: String(row?.league || 'EA FC 26 Club / League').trim(),
     kickoff: String(row?.kickoff || row?.kickoffWib || 'TBA').trim(),
     oddsList: normalizeOddsList(row),
+    homeSeasonStats: String(row?.homeSeasonStats || '').trim(),
+    awaySeasonStats: String(row?.awaySeasonStats || '').trim(),
+    standingsNote: String(row?.standingsNote || '').trim(),
     h2hSummary: String(row?.h2hSummary || '').trim(),
     homeLast5: String(row?.homeLast5 || '').trim(),
     awayLast5: String(row?.awayLast5 || '').trim(),
   };
+}
+
+function buildMatchMergeKey(row) {
+  const { homeTeam, awayTeam } = splitTeams(
+    row?.match,
+    row?.homeTeam,
+    row?.awayTeam
+  );
+  const clean = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  if (homeTeam && awayTeam) {
+    return `${clean(homeTeam)}__vs__${clean(awayTeam)}`;
+  }
+  return clean(row?.match || row?.id || '');
+}
+
+function pickRicherString(primary, incoming) {
+  const a = String(primary || '').trim();
+  const b = String(incoming || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.toLowerCase() === b.toLowerCase()) return a;
+  if (a.toLowerCase().includes(b.toLowerCase())) return a;
+  if (b.toLowerCase().includes(a.toLowerCase())) return b;
+  return `${a} | ${b}`;
+}
+
+export function mergeExtractedFc26Matches(rows = []) {
+  const mergedMap = new Map();
+
+  for (const row of rows) {
+    const key = buildMatchMergeKey(row);
+    if (!key) continue;
+
+    if (!mergedMap.has(key)) {
+      const seenOdds = new Set();
+      const uniqueOdds = [];
+      for (const odd of row.oddsList || []) {
+        const sig = `${String(odd.market).toLowerCase()}|${String(odd.pick).toLowerCase()}|${Number(odd.odds).toFixed(2)}`;
+        if (!seenOdds.has(sig)) {
+          seenOdds.add(sig);
+          uniqueOdds.push(odd);
+        }
+      }
+      mergedMap.set(key, {
+        ...row,
+        oddsList: uniqueOdds,
+        _seenOdds: seenOdds,
+      });
+      continue;
+    }
+
+    const existing = mergedMap.get(key);
+    for (const odd of row.oddsList || []) {
+      const sig = `${String(odd.market).toLowerCase()}|${String(odd.pick).toLowerCase()}|${Number(odd.odds).toFixed(2)}`;
+      if (!existing._seenOdds.has(sig)) {
+        existing._seenOdds.add(sig);
+        existing.oddsList.push(odd);
+      }
+    }
+
+    if (
+      (!existing.league || existing.league === 'EA FC 26 Club / League') &&
+      row.league &&
+      row.league !== 'EA FC 26 Club / League'
+    ) {
+      existing.league = row.league;
+    }
+    if ((!existing.kickoff || existing.kickoff === 'TBA') && row.kickoff && row.kickoff !== 'TBA') {
+      existing.kickoff = row.kickoff;
+    }
+
+    existing.homeSeasonStats = pickRicherString(existing.homeSeasonStats, row.homeSeasonStats);
+    existing.awaySeasonStats = pickRicherString(existing.awaySeasonStats, row.awaySeasonStats);
+    existing.standingsNote = pickRicherString(existing.standingsNote, row.standingsNote);
+    existing.h2hSummary = pickRicherString(existing.h2hSummary, row.h2hSummary);
+    existing.homeLast5 = pickRicherString(existing.homeLast5, row.homeLast5);
+    existing.awayLast5 = pickRicherString(existing.awayLast5, row.awayLast5);
+  }
+
+  return Array.from(mergedMap.values()).map(({ _seenOdds, ...cleanRow }) => cleanRow);
 }
 
 function formatTargetOddsText(riskProfile, targetOdds) {
@@ -128,6 +216,12 @@ function enrichFc26MatchPayload(matchObj) {
     league: matchObj?.league || 'EA FC 26 Club / League',
     kickoff: matchObj?.kickoff || matchObj?.kickoffWib || 'TBA',
     oddsList,
+    homeSeasonStats:
+      String(matchObj?.homeSeasonStats || '').trim() || 'Data belum tersedia',
+    awaySeasonStats:
+      String(matchObj?.awaySeasonStats || '').trim() || 'Data belum tersedia',
+    standingsNote:
+      String(matchObj?.standingsNote || '').trim() || 'Data belum tersedia',
     h2hSummary: String(matchObj?.h2hSummary || '').trim() || 'Data belum tersedia',
     last5Summary: combinedLast5 || 'Data belum tersedia',
     homeLast5: String(matchObj?.homeLast5 || '').trim() || 'Data belum tersedia',
@@ -216,15 +310,15 @@ Misi Anda adalah menyusun tiket parlay bernilai (+EV) dengan menyaring faktor RN
 - DILARANG KERAS menggunakan berita sepak bola dunia nyata (cedera pemain asli, suspensi kartu asli, kelelahan jadwal UCL/liga asli, rumor pelatih, cuaca stadion nyata, atau klasemen dunia nyata).
 - Fokus 100% pada:
   1. Rating & statistik in-game EA FC 26 dari ringkasan riset Tavily (OVR, ATT/MID/DEF, pace, finishing, formation).
-  2. Data rekor H2H & 5 laga terakhir cyber yang disuplai oleh user.
+  2. Statistik Musim/Turnamen (Season Stats 1xBet: Games, W-D-L, GD, rata-rata GF & GA per laga), Standings, rekor H2H & 5 laga terakhir cyber yang disuplai oleh user.
   3. Format / durasi laga (${matchFormat}).
   4. Angka odds asli yang diinput user.
-- Jika H2H, 5 laga terakhir, atau rating OVR EA FC 26 suatu tim tidak tersedia di data suplai, tulis eksplisit "Data belum tersedia" — DILARANG mengarang skor laga terakhir atau angka OVR.
+- Jika Season Stats, H2H, 5 laga terakhir, atau rating OVR EA FC 26 suatu tim tidak tersedia di data suplai, tulis eksplisit "Data belum tersedia" — DILARANG mengarang angka statistik, skor laga terakhir, atau OVR.
 
 ### FILTER ANALISIS 5 PILAR FC 26 (WAJIB DIISI SEBELUM PICK)
 1. ratingMeta: Perbandingan rating skuad EA FC 26 (OVR ATT vs DEF lawan, kecepatan/pace sayap, finishing, kualitas kiper).
 2. aiTactics: Kecenderungan formasi & taktik default AI CPU (misal garis pertahanan tinggi yang rentan serangan balik CPU, atau gaya main agresif pemicu skor besar).
-3. h2hCyberForm: Bedah rekor H2H dan 5 laga terakhir simulasi dari user (tren kemenangan, pola banjir gol/seret, konsistensi mencetak gol).
+3. h2hCyberForm: WAJIB beri BOBOT BESAR pada Season Stats (Games, W-D-L, Pts, GD, serta rata-rata gol cetak GF/g dan kebobolan GA/g per laga dari tab Team stats 1xBet) + Standings (jika ada), selain rekor H2H dan 5 laga terakhir simulasi. Jelaskan mengapa sampel 15–20 laga musim lebih mencerminkan output mesin CPU vs CPU untuk Over/Under, BTTS, maupun Handicap dibanding hanya 5 laga terakhir.
 4. matchTempoFormat: Pengaruh format/durasi laga (${matchFormat}) terhadap ekspektasi total gol & tempo CPU.
 5. valueRng: Bandingkan probabilitas implisit bandar (100 / Odds yang sudah disuplai) melawan estimasi AI dengan penalti konservatif untuk faktor RNG / momentum scripting CPU vs CPU (jangan memberi aiProbability terlalu tinggi secara tidak realistis).
 
@@ -378,42 +472,64 @@ function buildFallbackFc26RiskManagement(riskProfile, legCount, totalOdds) {
 }
 
 /**
- * 1. Ekstrak pertandingan, multi-market odds, serta Auto-Merge H2H & 5 laga terakhir dari hingga 8 screenshot FC 26.
+ * 1. Ekstrak pertandingan, multi-market odds (layout 1xBet mobile), Team stats (tab aktif),
+ * Standings, serta Auto-Merge H2H & 5 laga terakhir dari hingga 12 screenshot FC 26.
  */
 export async function extractFc26Matches({ images = [], rawText = '' }) {
   const ai = getAIClient();
-  const limitedImages = Array.isArray(images) ? images.slice(0, 8) : [];
+  const limitedImages = Array.isArray(images) ? images.slice(0, 12) : [];
 
   const parts = [
     {
-      text: `Anda menerima kombinasi screenshot daftar laga/odds EA FC 26 (Virtual / Cyber / CPU vs CPU) dan/atau screenshot tab H2H / 5 Laga Terakhir, serta opsional teks catatan user.
+      text: `Anda menerima hingga 12 screenshot mobile sportsbook (terutama layout mobile 1xBet: jadwal/odds, tab Team stats, tab Standings, tab H2H / 5 Laga Terakhir) untuk EA FC 26 (CPU vs CPU / Virtual / Cyber Football), serta opsional teks catatan user.
 
-TUGAS UTAMA:
-1. Ekstrak seluruh pertandingan klub/liga EA FC 26, nama liga/kompetisi virtual (jika terlihat; jika tidak tulis "EA FC 26 Club / League"), dan jadwal/jam (jika ada; jika tidak tulis "TBA").
-2. Ekstrak SEMUA market dan angka odds desimal asli yang terlihat di screenshot per pertandingan (misal 1X2, DC, Over/Under, BTTS, AH, HDP, Team Total) ke dalam array "oddsList": [{ "market": "...", "pick": "...", "odds": 1.85 }].
-3. AUTO-MERGE H2H & 5 LAGA TERAKHIR: Jika ada screenshot tab H2H atau 5 laga terakhir (form W/D/L, skor terakhir seperti 3-2, 1-1, rata-rata gol), cocokkan nama tim secara teliti dan GABUNGKAN langsung ke objek pertandingan yang sesuai pada field:
-   - "h2hSummary": ringkasan H2H jika terlihat (jika tidak ada di screenshot, isi string kosong "")
-   - "homeLast5": hasil 5 laga terakhir tim home jika terlihat (jika tidak ada, isi "")
-   - "awayLast5": hasil 5 laga terakhir tim away jika terlihat (jika tidak ada, isi "")
-4. Jika ada teks mentah di bawah, gabungkan bersama hasil ekstraksi gambar tanpa duplikasi laga.
+ATURAN WAJIB PEMBACAAN LAYOUT 1xBET & EKSTRAKSI:
+1. DETEKSI TAB AKTIF ("Team stats"):
+   - Pada screenshot 1xBet yang menampilkan section "Team stats" dengan donut chart, PERHATIKAN dengan teliti tombol/pill nama tim mana yang sedang AKTIF / TER-HIGHLIGHT (berwarna hijau/terang).
+   - Hanya masukkan data statistik donut chart tersebut (jumlah "games", "Wins", "Draws", "Losses", "Points", "GD" / selisih gol, serta hitung/sertakan rata-rata GF/g & GA/g bila angka gol terlihat) ke tim yang tab-nya sedang aktif tersebut ("homeSeasonStats" jika tim Home yang aktif, atau "awaySeasonStats" jika tim Away yang aktif). JANGAN PERNAH salah menempelkan angka ke tim lawan!
+   - Format ringkas yang wajib dipakai bila terlihat, contoh:
+     "19G | 3W-4D-12L | Pts 13 | GD 24-41 (GF 1.26/g, GA 2.16/g)"
+   - Jika suatu tim belum memiliki screenshot tab aktifnya, isi field tersebut dengan string kosong "".
+2. STANDINGS, H2H & 5 LAGA TERAKHIR:
+   - Jika ada screenshot tab "Standings", ringkas posisi/poin kedua tim pada "standingsNote" (jika tidak ada, isi "").
+   - Jika ada screenshot tab "H2H" atau daftar 5 laga terakhir (form W/D/L, skor terakhir seperti 3-2, 1-1), isi "h2hSummary", "homeLast5", "awayLast5" (jika tidak ada, isi "").
+3. TERJEMAHAN NOTASI ODDS 1xBET SECARA AKURAT:
+   - "1" atau "W1" = Home Win (1X2), "2" atau "W2" = Away Win (1X2), "X" = Draw (1X2).
+   - "1X" = Double Chance Home/Draw, "2X" atau "X2" = Double Chance Away/Draw ("X2"), "12" = Double Chance Home/Away.
+   - Handicap tanpa tanda plus (+) BERARTI POSITIF:
+     * "2 (1)" = "Away AH +1.0"
+     * "1 (1.5)" = "Home AH +1.5"
+     * "1 (-1)" = "Home AH -1.0"
+     * Formatkan "market": "AH" dan "pick" jelas (mis. "Away AH +1.0", "Home AH -1.0").
+   - "Regular time" = Full Time (FT). Tangkap juga nama kompetisi pada "league" (misal "FC 26. Europe League") dan waktu pada "kickoff" (misal "Starts in 00:32:58" atau jam WIB jika terlihat).
+   - Tangkap semua market lain yang terlihat: Over/Under ("Total", "Over 2.5", dll.), BTTS ("Both Teams To Score"), Team Total ("IT1", "IT2"), HDP (3-Way Handicap).
+4. AUTO-MERGE & DEDUPLIKASI KETAT (KRUSIAL):
+   - User dapat mengunggah beberapa screenshot dari PERTANDINGAN YANG SAMA (misal SS 1 tab Team stats Home + Handicap, SS 2 tab Team stats Away + 1X2/Totals, SS 3 H2H/Last 5/Standings).
+   - WAJIB gabungkan seluruh screenshot dengan pasangan tim yang sama menjadi SATU (1) objek pertandingan tunggal di array "matches".
+   - Kumpulkan seluruh "oddsList" unik tanpa duplikat, dan gabungkan "homeSeasonStats", "awaySeasonStats", "standingsNote", "h2hSummary", "homeLast5", serta "awayLast5" ke dalam satu objek tunggal tersebut.
+5. Jika ada teks mentah di bawah, gabungkan juga tanpa menduplikasi laga.
 
 Kembalikan JSON object murni dengan format PERSIS berikut:
 {
   "matches": [
     {
       "id": "fc26-1",
-      "match": "Arsenal vs Chelsea",
-      "homeTeam": "Arsenal",
-      "awayTeam": "Chelsea",
-      "league": "EA FC 26 Premier League",
-      "kickoff": "14:30 WIB",
+      "match": "Home Team vs Away Team",
+      "homeTeam": "Home Team",
+      "awayTeam": "Away Team",
+      "league": "FC 26. Europe League",
+      "kickoff": "Starts in 00:32:58",
       "oddsList": [
-        { "market": "1X2", "pick": "Arsenal Win", "odds": 1.92 },
+        { "market": "1X2", "pick": "Home Win (W1)", "odds": 1.92 },
+        { "market": "AH", "pick": "Away AH +1.0", "odds": 1.74 },
         { "market": "Over/Under", "pick": "Over 2.5", "odds": 1.68 }
       ],
-      "h2hSummary": "3-2, 1-1, 4-1 (Arsenal unggul agresif)",
-      "homeLast5": "W-W-D-W-L",
-      "awayLast5": "L-W-L-D-L"
+      "homeSeasonStats": "19G | 3W-4D-12L | Pts 13 | GD 24-41 (GF 1.26/g, GA 2.16/g)",
+      "awaySeasonStats": "19G | 11W-4D-4L | Pts 37 | GD 38-21 (GF 2.00/g, GA 1.11/g)",
+      "standingsNote": "Home #17 (13 pts) vs Away #3 (37 pts)",
+      "h2hSummary": "3-2, 1-1, 4-1",
+      "homeLast5": "L-W-L-D-L",
+      "awayLast5": "W-W-D-W-W"
     }
   ]
 }`,
@@ -441,7 +557,7 @@ Kembalikan JSON object murni dengan format PERSIS berikut:
     contents: parts,
     config: {
       systemInstruction:
-        'Anda adalah parser OCR spesialis EA FC 26 (CPU vs CPU / Cyber Football). Gabungkan screenshot jadwal/odds dan screenshot H2H/5 laga terakhir ke JSON terstruktur secara persis tanpa mengarang angka.',
+        'Anda adalah parser OCR spesialis layout mobile 1xBet untuk EA FC 26 (CPU vs CPU / Cyber Football). Wajib cek highlight tab aktif pada Team stats agar tidak menukar statistik Home vs Away, terjemahkan notasi handicap 1xBet secara akurat, dan WAJIB merge beberapa screenshot laga yang sama menjadi 1 objek pertandingan tunggal.',
       temperature: 0.15,
     },
   });
@@ -453,7 +569,10 @@ Kembalikan JSON object murni dengan format PERSIS berikut:
       ? parsed.matches
       : [];
 
-  return rawMatches.map((row, idx) => normalizeExtractedFc26Row(row, idx));
+  const normalizedRows = rawMatches.map((row, idx) =>
+    normalizeExtractedFc26Row(row, idx)
+  );
+  return mergeExtractedFc26Matches(normalizedRows);
 }
 
 /**
